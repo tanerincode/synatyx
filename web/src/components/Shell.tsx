@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { api, collectionFor } from "../api/client";
+import { api, collectionFor, isAbortError } from "../api/client";
 import type { Brief, Overview } from "../api/types";
 import { ago } from "../lib/format";
 import { scoped, useScope } from "../lib/scope";
@@ -116,8 +116,8 @@ export function Topbar({ overview, theme, onTheme, onPalette }: { overview?: Ove
   const projects = projectsOf(overview);
   const [wantUsers, setWantUsers] = useState(false);
   // users across project collections; fetched only when the switcher opens
-  const usersApi = useApi(wantUsers && overview ? `users:${projects.join(",")}` : null, async () => {
-    const lists = await Promise.all([...projects, "users"].map((p) => api.users(collectionFor(p)).catch(() => ({ users: [] }))));
+  const usersApi = useApi(wantUsers && overview ? `users:${projects.join(",")}` : null, async (signal) => {
+    const lists = await Promise.all([...projects, "users"].map((p) => api.users(collectionFor(p), signal).catch((e: unknown) => { if (isAbortError(e)) throw e; return { users: [] }; })));
     const totals = new Map<string, number>();
     lists.flatMap((l) => l.users).forEach((u) => totals.set(u.user_id, (totals.get(u.user_id) ?? 0) + u.total));
     return [...totals.entries()].sort((a, b) => b[1] - a[1]);
@@ -178,7 +178,7 @@ interface PalItem {
   sub?: string;
   run: () => void;
 }
-export function Palette({ open, onClose, onTheme, onNewBrief, projects }: { open: boolean; onClose: () => void; onTheme: () => void; onNewBrief: () => void; projects: string[] }) {
+export function Palette({ open, onClose, onTheme, onNewBrief, projects, briefs: briefList }: { open: boolean; onClose: () => void; onTheme: () => void; onNewBrief: () => void; projects: string[]; briefs?: Brief[] }) {
   const navigate = useNavigate();
   const [sp] = useSearchParams();
   const { project, setScope } = useScope();
@@ -186,16 +186,15 @@ export function Palette({ open, onClose, onTheme, onNewBrief, projects }: { open
   const [sel, setSel] = useState(0);
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(q.trim()), 180);
+    const t = setTimeout(() => setDebounced(q.trim()), 250);
     return () => clearTimeout(t);
   }, [q]);
-  const briefs = useApi(open ? "pal:briefs" : null, () => api.briefs());
   const memCollection = collectionFor(project || projects[0] || "users");
-  const mems = useApi(open && debounced.length > 1 ? `pal:mem:${memCollection}:${debounced}` : null, () => api.itemsPage({ collection: memCollection, q: debounced, limit: 6 }));
+  const mems = useApi(open && debounced.length > 1 ? `pal:mem:${memCollection}:${debounced}` : null, (signal) => api.itemsPage({ collection: memCollection, q: debounced, limit: 6 }, signal));
   const ql = q.toLowerCase();
   const items: PalItem[] = [
     ...NAV.filter((n) => n.label.toLowerCase().includes(ql)).map((n) => ({ group: "Pages", icon: n.icon, text: n.label, sub: "go to", run: () => navigate(scoped(n.path, sp)) })),
-    ...(briefs.data?.briefs ?? [])
+    ...(briefList ?? [])
       .filter((b) => b.title.toLowerCase().includes(ql) || b.slug.includes(ql))
       .slice(0, 6)
       .map((b) => ({ group: "Briefs", icon: "briefs" as const, text: b.title, sub: `${b.status.replace("_", " ")} · ${b.project}`, run: () => navigate(scoped(`/briefs/${b.id}`, sp, { owner: b.user_id })) })),

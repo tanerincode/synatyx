@@ -3,7 +3,7 @@ import { api, collectionFor } from "../api/client";
 import { LAYERS, ORIGINS } from "../api/types";
 import { EmptyState, ErrorState, Icon, LayerPill, ProjTag, SkeletonRows } from "../components/ui";
 import { ago, fmt, short } from "../lib/format";
-import { projectsOf } from "../lib/nav";
+import { useShell } from "../lib/nav";
 import { useScope } from "../lib/scope";
 import { useApi } from "../lib/useApi";
 import { ItemDrawer } from "./memories/ItemDrawer";
@@ -13,14 +13,13 @@ const TYPES = ["attempt", "decision", "checkpoint", "skill"];
 
 export default function MemoriesPage() {
   const { project, user, param, setParams } = useScope();
-  const overview = useApi("shell:overview", () => api.overview());
-  const projects = projectsOf(overview.data);
+  const { projects } = useShell();
   // Without a project the first one is shown, like the prototype. ?collection= picks the global one.
   const collection = param("collection") || collectionFor(project || projects[0] || "");
   const ready = !!project || !!param("collection") || projects.length > 0;
   const f = parseFilters(param);
   const query = useMemo(() => toQuery(f, collection, user), [f.q, f.layer, f.origin, f.type, f.range, f.stale, f.deprecated, f.sort, f.dir, f.page, f.size, collection, user]); // eslint-disable-line react-hooks/exhaustive-deps
-  const list = useApi(ready ? queryKey(query) : null, () => api.itemsPage(query));
+  const list = useApi(ready ? queryKey(query) : null, (signal) => api.itemsPage(query, signal));
   const itemId = param("item") || null;
   const [focus, setFocus] = useState(0);
 

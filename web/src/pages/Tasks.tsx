@@ -23,7 +23,7 @@ import { useTaskEdits } from "./tasks/useTaskEdits";
 
 export default function TasksPage() {
   const { project, user, param, setParams } = useScope();
-  const all = useApi("tasks:all", () => api.tasks("all"));
+  const all = useApi("tasks:all", (signal) => api.tasks("all", signal));
   const { edits, edit } = useTaskEdits(all.data?.tasks);
 
   const statuses = parseStatuses(param("status"));

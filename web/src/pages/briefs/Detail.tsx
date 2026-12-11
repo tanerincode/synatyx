@@ -56,7 +56,7 @@ function ReportThread({ brief }: { brief: BriefDetail }) {
 function Versions({ brief, owner }: { brief: BriefDetail; owner: string }) {
   const older = brief.versions.filter((v) => v.version !== brief.version);
   const [base, setBase] = useState<number | null>(older[0]?.version ?? null);
-  const diff = useApi(base !== null ? `brief-ver:${brief.id}:${owner}:${base}:${brief.version}` : null, () => api.briefVersionBody(brief.id, owner, base as number));
+  const diff = useApi(base !== null ? `brief-ver:${brief.id}:${owner}:${base}:${brief.version}` : null, (signal) => api.briefVersionBody(brief.id, owner, base as number, signal));
   return (
     <>
       {brief.versions.map((v) => (
@@ -101,9 +101,9 @@ export function BriefDetailView() {
   const toast = useToast();
   // brief ids resolve inside one user's scope; the board passes ?owner=
   const ownerParam = param("owner") || user;
-  const list = useApi("briefs:all", () => api.briefs());
+  const list = useApi("briefs:all", (signal) => api.briefs({}, signal));
   const owner = ownerParam || list.data?.briefs.find((b) => b.id === id)?.user_id || "";
-  const res = useApi(owner ? `brief:${id}:${owner}` : null, () => api.brief(id, owner));
+  const res = useApi(owner ? `brief:${id}:${owner}` : null, (signal) => api.brief(id, owner, signal));
   const tab = param("tab") === "versions" ? "versions" : "body";
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ title: "", body: "" });

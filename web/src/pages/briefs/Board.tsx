@@ -88,8 +88,8 @@ export function BriefsBoard() {
   const assignee = param("assignee");
   const showCancelled = param("cancelled") === "1";
   const creating = sp.get("new") === "1";
-  const res = useApi(`briefs:${project}:${user}:${assignee}`, () =>
-    api.briefs({ project: project || undefined, user: user || undefined, assignee: assignee || undefined }),
+  const res = useApi(`briefs:${project}:${user}:${assignee}`, (signal) =>
+    api.briefs({ project: project || undefined, user: user || undefined, assignee: assignee || undefined }, signal),
   );
   const all = res.data?.briefs;
   const briefs = (all ?? []).filter((b) => !q || b.title.toLowerCase().includes(q.toLowerCase()) || b.slug.includes(q.toLowerCase()));

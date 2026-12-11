@@ -2,7 +2,7 @@ import { api, collectionFor } from "../api/client";
 import type { MemoryItem } from "../api/types";
 import { EmptyState, ErrorState, LayerPill, SkeletonBlock } from "../components/ui";
 import { ago } from "../lib/format";
-import { projectsOf } from "../lib/nav";
+import { useShell } from "../lib/nav";
 import { useScope } from "../lib/scope";
 import { useApi } from "../lib/useApi";
 import { similarityLabel } from "./hygiene/format";
@@ -20,11 +20,10 @@ function Side({ item, onOpen }: { item: MemoryItem; onOpen: (id: string) => void
 
 export default function HygienePage() {
   const { project, user, param, setParams } = useScope();
-  const overview = useApi("shell:overview", () => api.overview());
-  const projects = projectsOf(overview.data);
+  const { projects } = useShell();
   const collection = param("collection") || collectionFor(project || projects[0] || "");
   const ready = !!project || !!param("collection") || projects.length > 0;
-  const h = useApi(ready ? `hygiene:${collection}:${user}` : null, () => api.hygiene(collection, user || undefined));
+  const h = useApi(ready ? `hygiene:${collection}:${user}` : null, (signal) => api.hygiene(collection, user || undefined, signal));
   const itemId = param("item") || null;
   const open = (id: string): void => setParams({ item: id });
 

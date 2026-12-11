@@ -1,3 +1,4 @@
+import { isAbortError } from "../api/client";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Bumped by the top-bar refresh; only mounted pages refetch. */
@@ -24,9 +25,11 @@ interface Settled<T> {
 /**
  * Fetch on mount and whenever `key` or the global refresh tick changes. `key`
  * must encode every input of `fn`; pass null to skip fetching. While a reload
- * of the same key is in flight the previous data stays visible.
+ * of the same key is in flight the previous data stays visible. Each request
+ * gets an AbortSignal that fires when the key or tick changes or the component
+ * unmounts; an aborted request never becomes data or an error.
  */
-export function useApi<T>(key: string | null, fn: () => Promise<T>): ApiState<T> {
+export function useApi<T>(key: string | null, fn: (signal: AbortSignal) => Promise<T>): ApiState<T> {
   const { tick } = useContext(RefreshContext);
   const fnRef = useRef(fn);
   useLayoutEffect(() => {
@@ -38,18 +41,17 @@ export function useApi<T>(key: string | null, fn: () => Promise<T>): ApiState<T>
 
   useEffect(() => {
     if (key === null || req === null) return;
-    let live = true;
-    fnRef.current().then(
+    const ctrl = new AbortController();
+    fnRef.current(ctrl.signal).then(
       (data) => {
-        if (live) setSettled({ key, req, data });
+        if (!ctrl.signal.aborted) setSettled({ key, req, data });
       },
       (error: unknown) => {
-        if (live) setSettled({ key, req, error: error instanceof Error ? error : new Error(String(error)) });
+        if (ctrl.signal.aborted || isAbortError(error)) return;
+        setSettled({ key, req, error: error instanceof Error ? error : new Error(String(error)) });
       },
     );
-    return () => {
-      live = false;
-    };
+    return () => ctrl.abort();
   }, [key, req]);
 
   const reload = useCallback(() => setLocal((n) => n + 1), []);

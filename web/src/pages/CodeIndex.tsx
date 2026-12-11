@@ -81,8 +81,8 @@ function Detail({ index }: { index: IndexInfo }) {
   }, [text, q, setParams]);
 
   const query = q || file;
-  const graph = useApi(`ci:graph:${index.collection}`, () => api.indexGraph(index.collection));
-  const chunks = useApi(`ci:chunks:${index.collection}:${query}`, () => api.indexChunks(index.collection, query, CHUNK_LIMIT));
+  const graph = useApi(`ci:graph:${index.collection}`, (signal) => api.indexGraph(index.collection, signal));
+  const chunks = useApi(`ci:chunks:${index.collection}:${query}`, (signal) => api.indexChunks(index.collection, query, CHUNK_LIMIT, signal));
 
   return (
     <div className="ci-split">
@@ -139,7 +139,7 @@ function Detail({ index }: { index: IndexInfo }) {
 
 export default function CodeIndexPage() {
   const { project, param, setParams } = useScope();
-  const indexes = useApi("ci:indexes", () => api.indexes());
+  const indexes = useApi("ci:indexes", (signal) => api.indexes(signal));
   const all = indexes.data?.indexes ?? [];
   const shown = project ? all.filter((i) => i.project === project) : all;
   const selected = shown.find((i) => i.collection === param("index")) ?? shown[0];

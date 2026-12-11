@@ -29,6 +29,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+/** How many times the dashboard asked the server for this endpoint. */
+const calls = (path: string): number =>
+  (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.filter(([u]) => new URL(String(u), "http://x").pathname === `/dashboard/api${path}`).length;
+
 describe("App", () => {
   it("asks for the admin key first and keeps it in session storage", async () => {
     render(<App />);
@@ -71,6 +75,18 @@ describe("App", () => {
     const input = await screen.findByRole("textbox", { name: "Command" });
     await userEvent.type(input, "usage{Enter}");
     await waitFor(() => expect(window.location.pathname).toBe("/dashboard/usage"));
+  });
+
+  it("shares the shell overview and briefs: Memories and the palette fetch neither again", async () => {
+    sessionStorage.setItem("synatyx_admin_key", "k");
+    window.history.pushState({}, "", "/dashboard/memories");
+    render(<App />);
+    await waitFor(() => expect(calls("/items")).toBe(1));
+    await userEvent.keyboard("{Meta>}k{/Meta}");
+    await screen.findByRole("textbox", { name: "Command" });
+    expect(await screen.findByText("Fix the thing")).toBeInTheDocument();
+    expect(calls("/overview")).toBe(1);
+    expect(calls("/briefs")).toBe(1);
   });
 
   it("returns to the key screen when the server rejects the key", async () => {

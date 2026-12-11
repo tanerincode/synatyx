@@ -52,8 +52,8 @@ function Layout() {
   const [palette, setPalette] = useState(false);
   const navigate = useNavigate();
   const [sp] = useSearchParams();
-  const overview = useApi("shell:overview", () => api.overview());
-  const briefs = useApi("shell:briefs", () => api.briefs());
+  const overview = useApi("shell:overview", (signal) => api.overview(signal));
+  const briefs = useApi("shell:briefs", (signal) => api.briefs({}, signal));
   useEffect(() => {
     const h = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -80,7 +80,7 @@ function Layout() {
           </Suspense>
         </main>
       </div>
-      <Palette open={palette} onClose={() => setPalette(false)} onTheme={toggleTheme} onNewBrief={() => navigate(scoped("/briefs", sp, { new: "1" }))} projects={projects} />
+      <Palette open={palette} onClose={() => setPalette(false)} onTheme={toggleTheme} onNewBrief={() => navigate(scoped("/briefs", sp, { new: "1" }))} projects={projects} briefs={briefs.data?.briefs} />
     </div>
   );
 }

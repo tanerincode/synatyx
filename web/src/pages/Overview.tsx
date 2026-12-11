@@ -36,11 +36,11 @@ export function OverviewPage() {
   const { overview } = useShell();
   const [sp] = useSearchParams();
   const { project, user } = useScope();
-  const briefs = useApi(`ov:briefs:${project}`, () => api.briefs({ project: project || undefined }));
-  const tasks = useApi("ov:tasks", () => api.tasks("all"));
-  const usage = useApi(`ov:usage:${project}:${user}`, () => api.usage(30, { project: project || undefined, user: user || undefined }));
-  const skills = useApi(`ov:skills:${user}`, () => api.skills({ user: user || undefined }));
-  const hygiene = useApi(project ? `ov:hyg:${project}:${user}` : null, () => api.hygiene(collectionFor(project), user || undefined));
+  const briefs = useApi(`ov:briefs:${project}`, (signal) => api.briefs({ project: project || undefined }, signal));
+  const tasks = useApi("ov:tasks", (signal) => api.tasks("all", signal));
+  const usage = useApi(`ov:usage:${project}:${user}`, (signal) => api.usage(30, { project: project || undefined, user: user || undefined }, signal));
+  const skills = useApi(`ov:skills:${user}`, (signal) => api.skills({ user: user || undefined }, signal));
+  const hygiene = useApi(project ? `ov:hyg:${project}:${user}` : null, (signal) => api.hygiene(collectionFor(project), user || undefined, signal));
 
   if (!overview) return <SkeletonBlock lines={8} />;
   const cols = overview.collections.filter((c) => !project || c.slug === project || c.is_user_global);
