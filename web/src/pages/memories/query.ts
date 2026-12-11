@@ -16,7 +16,6 @@ export interface MemoryFilters {
   origin: string;
   type: string;
   range: string;
-  stale: boolean;
   deprecated: boolean;
   sort: ItemSort;
   dir: "asc" | "desc";
@@ -35,7 +34,6 @@ export function parseFilters(param: (k: string) => string): MemoryFilters {
     origin: param("origin"),
     type: param("type"),
     range: DATE_PRESETS.some((p) => p.value === param("range")) ? param("range") : "",
-    stale: param("stale") === "1",
     deprecated: param("dep") === "1",
     sort: sort === "importance" ? "importance" : "created_at",
     dir: param("dir") === "asc" ? "asc" : "desc",
@@ -54,7 +52,6 @@ export function toQuery(f: MemoryFilters, collection: string, user: string, now 
     layer: f.layer || undefined,
     origin: f.origin || undefined,
     type: f.type || undefined,
-    stale: f.stale || undefined,
     include_deprecated: f.deprecated || undefined,
     from: preset && preset.ms ? new Date(now - preset.ms).toISOString() : undefined,
     sort: f.sort,
@@ -79,4 +76,4 @@ export function nextSort(cur: Pick<MemoryFilters, "sort" | "dir">, col: ItemSort
 }
 
 export const hasActiveFilters = (f: MemoryFilters): boolean =>
-  !!(f.q || f.layer || f.origin || f.type || f.range || f.stale || f.deprecated);
+  !!(f.q || f.layer || f.origin || f.type || f.range || f.deprecated);

@@ -1,0 +1,25 @@
+# Throwaway local stack for the dashboard benchmark. Own project name and
+# non-default host ports (bound to 127.0.0.1) so it never collides with the
+# normal dev stack or another session's containers:
+#   docker compose -p synatyx-bench -f scripts/bench/docker-compose.bench.yml up -d
+#   docker compose -p synatyx-bench -f scripts/bench/docker-compose.bench.yml down -v
+# NOTE: Qdrant mmaps a lot per collection (about 35 maps per payload index, ~430 per
+# collection with all 11 indexes). The 673-collection seed needs vm.max_map_count well above
+# the Docker Desktop VM's 262,144 default or Qdrant aborts on load.
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.17.1  # production's version, like docker-compose.yml
+    ports:
+      - "127.0.0.1:${BENCH_QDRANT_PORT:-16333}:6333"
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:${BENCH_REDIS_PORT:-16379}:6379"
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: context_engine
+      POSTGRES_USER: context_engine
+      POSTGRES_PASSWORD: context_engine
+    ports:
+      - "127.0.0.1:${BENCH_POSTGRES_PORT:-15432}:5432"

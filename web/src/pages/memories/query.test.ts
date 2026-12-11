@@ -6,12 +6,12 @@ const params = (o: Record<string, string>) => (k: string) => o[k] ?? "";
 describe("parseFilters", () => {
   it("defaults to newest first, 15 per page, nothing filtered", () => {
     const f = parseFilters(params({}));
-    expect(f).toMatchObject({ q: "", layer: "", sort: "created_at", dir: "desc", page: 0, size: 15, stale: false, deprecated: false });
+    expect(f).toMatchObject({ q: "", layer: "", sort: "created_at", dir: "desc", page: 0, size: 15, deprecated: false });
     expect(hasActiveFilters(f)).toBe(false);
   });
   it("reads every param and ignores junk", () => {
-    const f = parseFilters(params({ q: "redis", layer: "L3", origin: "user-stated", type: "attempt", range: "7d", stale: "1", dep: "1", sort: "importance", dir: "asc", page: "3", size: "50" }));
-    expect(f).toMatchObject({ q: "redis", layer: "L3", origin: "user-stated", type: "attempt", range: "7d", stale: true, deprecated: true, sort: "importance", dir: "asc", page: 2, size: 50 });
+    const f = parseFilters(params({ q: "redis", layer: "L3", origin: "user-stated", type: "attempt", range: "7d", dep: "1", sort: "importance", dir: "asc", page: "3", size: "50" }));
+    expect(f).toMatchObject({ q: "redis", layer: "L3", origin: "user-stated", type: "attempt", range: "7d", deprecated: true, sort: "importance", dir: "asc", page: 2, size: 50 });
     expect(hasActiveFilters(f)).toBe(true);
     const junk = parseFilters(params({ layer: "L9", sort: "nope", page: "-2", size: "7", range: "1y" }));
     expect(junk).toMatchObject({ layer: "", sort: "created_at", page: 0, size: 15, range: "" });
@@ -21,9 +21,9 @@ describe("parseFilters", () => {
 describe("toQuery", () => {
   const now = Date.parse("2026-10-19T12:00:00Z");
   it("maps filters to the API query with offset and limit", () => {
-    const f = parseFilters(params({ q: "x", layer: "L2", page: "3", size: "50", range: "24h", stale: "1", sort: "importance", dir: "asc" }));
+    const f = parseFilters(params({ q: "x", layer: "L2", page: "3", size: "50", range: "24h", sort: "importance", dir: "asc" }));
     expect(toQuery(f, "ctx_kai", "tom", now)).toEqual({
-      collection: "ctx_kai", user: "tom", q: "x", layer: "L2", origin: undefined, type: undefined, stale: true,
+      collection: "ctx_kai", user: "tom", q: "x", layer: "L2", origin: undefined, type: undefined,
       include_deprecated: undefined, from: "2026-10-18T12:00:00.000Z", sort: "importance", dir: "asc", offset: 100, limit: 50,
     });
   });

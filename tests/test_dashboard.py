@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import types
 from typing import Any
 
 from starlette.applications import Starlette
@@ -27,14 +28,20 @@ from src.transports.mcp.dashboard import (
     api_users,
     dashboard_page,
 )
+from tests.fake_qdrant_query import QdrantQueryFake
+from tests.fake_tasks import TaskQueryFake
 
 
-class FakeQdrant:
+class FakeQdrant(QdrantQueryFake):
     """Duck-typed stand-in for QdrantStorage covering the dashboard's needs."""
 
     def __init__(self, collections: dict[str, list[dict[str, Any]]]) -> None:
         self._collections = collections
         self._scope = next(iter(collections), "ctx_default")
+        self.ops: list[str] = []
+
+    def _rows(self) -> list[tuple[str, dict[str, Any]]]:
+        return [(i["_id"], i) for i in self._collections[self._scope]]
 
     async def get_all_collections(self) -> list[str]:
         return list(self._collections) + ["not_a_ctx_collection"]
@@ -73,6 +80,30 @@ class FakeQdrant:
             items = [i for i in items if i.get("memory_layer") == memory_layer.value]
         return items[:limit], None
 
+    def _matching(self, conditions: list[Any] | None) -> list[dict[str, Any]]:
+        return [
+            i
+            for i in self._collections[self._scope]
+            if all(i.get(c.key) == c.match.value for c in conditions or [])
+        ]
+
+    async def points_count(self) -> int:
+        return len(self._collections[self._scope])
+
+    async def facet_counts(
+        self, key: str, conditions: list[Any] | None = None, limit: int = 64
+    ) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for i in self._matching(conditions):
+            counts[i[key]] = counts.get(i[key], 0) + 1
+        return dict(sorted(counts.items(), key=lambda kv: -kv[1])[:limit])
+
+    async def retrieve_points(self, ids: list[str], **_: Any) -> list[Any]:
+        found = [
+            p for p in self._collections.get(self._scope, []) if p.get("_id") in ids
+        ]
+        return [types.SimpleNamespace(id=p["_id"], payload=dict(p)) for p in found]
+
     async def get_by_id(self, item_id: str) -> ContextItem | None:
         for p in self._collections[self._scope]:
             if p.get("_id") == item_id:
@@ -90,7 +121,10 @@ class FakeQdrant:
         return None
 
 
-class FakePostgres:
+class FakePostgres(TaskQueryFake):
+    def _all_tasks(self) -> list[Task]:
+        return self._tasks
+
     def __init__(
         self,
         tasks: list[Task],
@@ -400,32 +434,6 @@ def test_endpoints_503_before_lifespan() -> None:
 
 # ── api_indexes ──────────────────────────────────────────────────────────────
 
-def test_indexes_lists_index_collections_only() -> None:
-    collections = {
-        "ctx_synatyx": [_item()],
-        "ctx_myapp__index": [
-            {"user_id": "u1", "chunk_index": 0, "chunk_total": 3, "language": "python",
-             "path": "src/a.py", "indexed_at": "2026-08-03T10:00:00+00:00"},
-            {"user_id": "u1", "chunk_index": 1, "chunk_total": 3, "language": "python",
-             "path": "src/a.py", "indexed_at": "2026-08-03T10:00:00+00:00"},
-            {"user_id": "u1", "chunk_index": 0, "chunk_total": 2, "language": "md",
-             "path": "README.md", "indexed_at": "2026-08-03T11:00:00+00:00"},
-        ],
-    }
-    client = _client(collections, tasks=[])
-    res = client.get("/dashboard/api/indexes")
-    assert res.status_code == 200
-    data = res.json()
-    assert data["count"] == 1
-    ix = data["indexes"][0]
-    assert ix["project"] == "myapp"
-    assert ix["files"] == 2          # chunk-0 records only
-    assert ix["chunks"] == 5         # 3 + 2 via chunk_total
-    assert ix["by_language"] == {"python": 1, "md": 1}
-    assert ix["last_indexed_at"] == "2026-08-03T11:00:00+00:00"
-    assert ix["users"] == ["u1"]
-
-
 def test_overview_still_excludes_index_collections() -> None:
     collections = {
         "ctx_synatyx": [_item()],
@@ -437,56 +445,6 @@ def test_overview_still_excludes_index_collections() -> None:
     client = _client(collections, tasks=[])
     names = [c["collection"] for c in client.get("/dashboard/api/overview").json()["collections"]]
     assert "ctx_myapp__index" not in names
-
-
-def _index_collections() -> dict[str, Any]:
-    return {
-        "ctx_myapp__index": [
-            {"user_id": "u1", "chunk_index": 0, "chunk_total": 2, "language": "python",
-             "path": "src/core/a.py", "symbol": "AThing", "kind": "class",
-             "line_start": 1, "line_end": 20, "content": "class AThing: ...",
-             "indexed_at": "2026-08-03T10:00:00+00:00"},
-            {"user_id": "u1", "chunk_index": 1, "chunk_total": 2, "language": "python",
-             "path": "src/core/a.py", "symbol": "AThing.run", "kind": "method",
-             "line_start": 21, "line_end": 40, "content": "def run(self): ...",
-             "indexed_at": "2026-08-03T10:00:00+00:00"},
-            {"user_id": "u1", "chunk_index": 0, "chunk_total": 1, "language": "md",
-             "path": "README.md", "symbol": "Intro", "kind": "section",
-             "content": "# Intro", "indexed_at": "2026-08-03T10:00:00+00:00"},
-        ],
-    }
-
-
-def test_index_graph_files_and_dirs() -> None:
-    client = _client(_index_collections(), tasks=[])
-    res = client.get("/dashboard/api/index_graph?collection=ctx_myapp__index")
-    assert res.status_code == 200
-    data = res.json()
-    ids = {n["id"] for n in data["nodes"]}
-    assert {"root", "f:src/core/a.py", "f:README.md", "d:src", "d:src/core"} <= ids
-    edge_pairs = {(e["source"], e["target"]) for e in data["edges"]}
-    assert ("f:src/core/a.py", "d:src/core") in edge_pairs
-    assert ("d:src/core", "d:src") in edge_pairs
-    assert ("d:src", "root") in edge_pairs
-    assert ("f:README.md", "root") in edge_pairs
-    file_node = next(n for n in data["nodes"] if n["id"] == "f:src/core/a.py")
-    assert file_node["chunks"] == 2 and file_node["language"] == "python"
-
-
-def test_index_chunks_filter_and_order() -> None:
-    client = _client(_index_collections(), tasks=[])
-    res = client.get("/dashboard/api/index_chunks?collection=ctx_myapp__index")
-    assert res.status_code == 200
-    data = res.json()
-    assert data["total"] == 3
-    assert [c["path"] for c in data["chunks"]] == ["README.md", "src/core/a.py", "src/core/a.py"]
-
-    filtered = client.get("/dashboard/api/index_chunks?collection=ctx_myapp__index&q=athing").json()
-    assert filtered["total"] == 2
-    assert all("AThing" in c["symbol"] for c in filtered["chunks"])
-
-    bad = client.get("/dashboard/api/index_chunks?collection=ctx_myapp")
-    assert bad.status_code == 400
 
 
 def _usage_row(**overrides: Any) -> dict[str, Any]:

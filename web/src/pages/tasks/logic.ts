@@ -1,15 +1,6 @@
-import { TASK_STATUSES, type Priority, type Task, type TaskPatch, type TaskStatus } from "../../api/types";
+import { TASK_STATUSES, type Priority, type Task, type TaskPatch, type TasksQuery, type TaskStatus } from "../../api/types";
 
 export const PRIORITIES: readonly Priority[] = ["high", "medium", "low"];
-
-export interface TaskFilters {
-  /** Statuses shown; cancelled tasks are hidden until asked for. */
-  statuses: readonly TaskStatus[];
-  priority: Priority | "";
-  assignee: string;
-  project: string;
-  user: string;
-}
 
 export const DEFAULT_STATUSES: readonly TaskStatus[] = ["pending", "in_progress", "done"];
 /** Sentinel for the "unassigned" option of the assignee filter. */
@@ -38,24 +29,44 @@ export function parsePriority(raw: string): Priority | "" {
   return (PRIORITIES as readonly string[]).includes(raw) ? (raw as Priority) : "";
 }
 
-export function filterTasks(tasks: readonly Task[], f: TaskFilters): Task[] {
-  return tasks.filter(
-    (t) =>
-      f.statuses.includes(t.status) &&
-      (!f.priority || t.priority === f.priority) &&
-      (!f.project || t.project === f.project) &&
-      (!f.user || t.user_id === f.user) &&
-      (!f.assignee || (f.assignee === UNASSIGNED ? !t.assignee : t.assignee === f.assignee)),
-  );
+/** Rows per page of the table, and per column of the board. */
+export const PAGE_SIZE = 50;
+
+/** `?page=3` (1-based in the URL) → 0-based page index. */
+export function parsePage(raw: string): number {
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) && n > 1 ? n - 1 : 0;
 }
 
-export function countOpen(tasks: readonly Task[]): number {
-  return tasks.filter((t) => t.status === "pending" || t.status === "in_progress").length;
+export interface TaskFilters {
+  /** Statuses shown; cancelled tasks are hidden until asked for. */
+  statuses: readonly TaskStatus[];
+  priority: Priority | "";
+  assignee: string;
+  project: string;
+  user: string;
 }
 
-export function assigneesOf(tasks: readonly Task[]): string[] {
-  return [...new Set(tasks.map((t) => t.assignee).filter((a): a is string => !!a))].sort();
+/** What the page filters mean to GET /tasks; the server filters, sorts and pages. */
+export function toTasksQuery(f: TaskFilters, page = 0, limit = PAGE_SIZE): TasksQuery {
+  return {
+    status: f.statuses,
+    priority: f.priority || undefined,
+    assignee: f.assignee || undefined,
+    project: f.project || undefined,
+    user: f.user || undefined,
+    offset: page * limit,
+    limit,
+  };
 }
+
+/** Stable useApi key: encodes every input of the request. */
+export const tasksKey = (q: TasksQuery): string =>
+  `tasks:${[q.status === "all" || !q.status ? "all" : q.status.join(","), q.priority, q.assignee, q.project, q.user, q.sort, q.offset, q.limit].map((x) => x ?? "").join(":")}`;
+
+type ByStatus = Partial<Record<TaskStatus, number>>;
+export const openOf = (c: ByStatus): number => (c.pending ?? 0) + (c.in_progress ?? 0);
+export const totalOf = (c: ByStatus): number => TASK_STATUSES.reduce((n, s) => n + (c[s] ?? 0), 0);
 
 /** The PATCH body for one change; `user` is the row's owner, never the page filter. */
 export function patchFor(task: Task, change: Omit<TaskPatch, "user">): TaskPatch {

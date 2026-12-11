@@ -82,7 +82,7 @@ function ByProject({ u }: { u: Usage }) {
 export default function UsagePage() {
   const { project, user, param, setParams } = useScope();
   const days = parseWindow(param("days"));
-  const usage = useApi(`usage:${days}:${project}:${user}`, () => api.usage(days, { project: project || undefined, user: user || undefined }));
+  const usage = useApi(`usage:${days}:${project}:${user}`, (signal) => api.usage(days, { project: project || undefined, user: user || undefined }, signal));
   const u = usage.data;
   const empty = u !== undefined && u.totals.calls === 0 && u.by_day.length === 0;
 

@@ -57,8 +57,18 @@ test("graph: find a node, centre on it, click it to open the shared drawer", asy
   const id = new URL(page.url()).searchParams.get("focus") ?? "";
   await expect(page.getByTestId("graph-shell")).toHaveAttribute("data-focused", id);
 
-  // the focused node is now at the centre of the canvas
-  await page.getByTestId("graph-shell").click();
+  // The focused node is now at the centre of the canvas. The canvas library only learns what is
+  // under the pointer on its next animation frame after a move, and a click uses that result, so
+  // a click straight after the move can land on "nothing". Wait for the hover card (the library
+  // reporting the node under the pointer), then click.
+  const box = await page.getByTestId("graph-shell").boundingBox();
+  if (!box) throw new Error("no canvas");
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx + 2, cy + 2);
+  await page.mouse.move(cx, cy);
+  await expect(page.getByTestId("graph-tooltip")).toBeVisible();
+  await page.mouse.click(cx, cy);
   await expect(page).toHaveURL(new RegExp(`item=${id}`));
   const drawer = page.getByRole("dialog", { name: "Memory detail" });
   await expect(drawer).toBeVisible();

@@ -8,10 +8,14 @@ from starlette.testclient import TestClient
 from src.models.skill import Skill
 from src.models.task import Task, TaskPriority, TaskStatus
 from src.transports.mcp.dashboard import DASHBOARD_ROUTES
+from tests.fake_tasks import TaskQueryFake
 
 
-class FakePostgres:
+class FakePostgres(TaskQueryFake):
     """The skill and task calls the new routes make."""
+
+    def _all_tasks(self) -> list[Task]:
+        return list(self.tasks.values())
 
     def __init__(self, skills: list[Skill], tasks: list[Task]) -> None:
         self.skills = skills
@@ -183,10 +187,6 @@ def test_patch_task_requires_user_and_a_json_object() -> None:
 
 
 def test_task_list_now_carries_assignee() -> None:
-    class ListPostgres(FakePostgres):
-        async def task_list_all(self, status: Any = None, limit: int = 50) -> list[Task]:
-            return list(self.tasks.values())
-
     task = _task(assignee="w2")
-    res = _client(ListPostgres([], [task])).get("/dashboard/api/tasks")
+    res = _client(FakePostgres([], [task])).get("/dashboard/api/tasks")
     assert res.json()["tasks"][0]["assignee"] == "w2"

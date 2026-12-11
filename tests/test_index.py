@@ -108,6 +108,15 @@ class FakeIndexStorage:
         return types.SimpleNamespace(points=scored[:limit])
 
 
+    async def query_dense(self, vector, conditions, limit):
+        from qdrant_client.models import Filter
+
+        response = await self._query_points(
+            "fake", vector, Filter(must=list(conditions)), limit
+        )
+        return response.points
+
+
 def _service(tmp_path: Path) -> tuple[IndexService, FakeIndexStorage, FakeEmbedder]:
     storage = FakeIndexStorage()
     embedder = FakeEmbedder()

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { api, collectionFor } from "../api/client";
 import { LAYER_NAMES, LAYERS, type Layer } from "../api/types";
 import { EmptyState, ErrorState, Icon, SkeletonBlock } from "../components/ui";
-import { projectsOf } from "../lib/nav";
+import { useShell } from "../lib/nav";
 import { useScope } from "../lib/scope";
 import { useApi } from "../lib/useApi";
 import { GraphCanvas } from "./graph/GraphCanvas";
@@ -13,12 +13,11 @@ const NODE_LIMIT = 300;
 
 export default function GraphPage() {
   const { project, user, param, setParams } = useScope();
-  const overview = useApi("shell:overview", () => api.overview());
-  const projects = projectsOf(overview.data);
+  const { projects } = useShell();
   // Like Memories: without a project the first one is shown; ?collection= picks the global L4 one.
   const collection = param("collection") || collectionFor(project || projects[0] || "");
   const ready = !!project || !!param("collection") || projects.length > 0;
-  const graph = useApi(ready ? `graph:${collection}:${user}` : null, () => api.graph(collection, { user: user || undefined, limit: NODE_LIMIT }));
+  const graph = useApi(ready ? `graph:${collection}:${user}` : null, (signal) => api.graph(collection, { user: user || undefined, limit: NODE_LIMIT }, signal));
 
   const [layers, setLayers] = useState<ReadonlySet<Layer>>(new Set(LAYERS));
   const [off, setOff] = useState<ReadonlySet<string>>(new Set()); // relation types switched off

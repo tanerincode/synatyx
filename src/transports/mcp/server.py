@@ -833,6 +833,146 @@ class SynatyxMCPServer:
             )
         return _handoff_error(f"Unknown message tool {name!r}", HANDOFF_INVALID)
 
+    async def _dispatch_no_qdrant(self, name: str, args: dict[str, Any]) -> dict[str, Any] | None:
+        """Tools that never read or write Qdrant (Postgres or pure compute).
+
+        They are answered before any collection routing, so a `project`
+        argument on them cannot touch Qdrant at all. Returns None for a tool
+        that does need Qdrant.
+        """
+        user_id = args.get("user_id", "")
+        if name == "context_task_add":
+            from src.models.task import Task, TaskPriority, TaskStatus
+            task = Task(
+                user_id=user_id,
+                title=args["title"],
+                description=args.get("description", ""),
+                priority=TaskPriority(args.get("priority", "medium")),
+                project=args.get("project"),
+                assignee=args.get("assignee"),
+            )
+            saved = await self._postgres.task_add(task)
+            return {
+                "task_id": saved.id,
+                "title": saved.title,
+                "status": saved.status,
+                "priority": saved.priority,
+                "assignee": saved.assignee,
+            }
+
+        elif name == "context_task_list":
+            from src.models.task import TaskPriority, TaskStatus
+            status_str = args.get("status", "pending")
+            priority_str = args.get("priority")
+            tasks = await self._postgres.task_list(
+                user_id=user_id,
+                status=TaskStatus(status_str) if status_str else None,
+                priority=TaskPriority(priority_str) if priority_str else None,
+                project=args.get("project"),
+                assignee=args.get("assignee"),
+                limit=args.get("limit", 50),
+            )
+            return {
+                "tasks": [
+                    {
+                        "id": t.id,
+                        "title": t.title,
+                        "description": t.description,
+                        "status": t.status,
+                        "priority": t.priority,
+                        "project": t.project,
+                        "assignee": t.assignee,
+                        "created_at": t.created_at.isoformat(),
+                    }
+                    for t in tasks
+                ],
+                "count": len(tasks),
+            }
+
+        elif name == "context_task_update":
+            from src.models.task import TaskPriority, TaskStatus
+            status_str = args.get("status")
+            priority_str = args.get("priority")
+            updated = await self._postgres.task_update(
+                task_id=args["task_id"],
+                user_id=user_id,
+                status=TaskStatus(status_str) if status_str else None,
+                priority=TaskPriority(priority_str) if priority_str else None,
+                title=args.get("title"),
+                description=args.get("description"),
+                assignee=args.get("assignee"),
+            )
+            if not updated:
+                return {"error": f"Task {args['task_id']!r} not found"}
+            return {
+                "task_id": updated.id,
+                "title": updated.title,
+                "status": updated.status,
+                "assignee": updated.assignee,
+                "updated_at": updated.updated_at.isoformat(),
+            }
+
+        elif name == "context_skill_get":
+            svc = SkillService(self._default_qdrant, self._postgres)
+            found_skill = await svc.get(
+                name=args["name"],
+                user_id=user_id,
+                project=args.get("project"),
+            )
+            if not found_skill:
+                return {"error": f"Skill {args['name']!r} not found"}
+            return {
+                "name": found_skill.name,
+                "slug": found_skill.slug,
+                "description": found_skill.description,
+                "content": found_skill.content,
+                "frontmatter": found_skill.frontmatter,
+                "project": found_skill.project,
+            }
+
+        elif name == "context_skill_list":
+            svc = SkillService(self._default_qdrant, self._postgres)
+            skills = await svc.list_skills(
+                user_id=user_id,
+                project=args.get("project"),
+                limit=args.get("limit", 50),
+            )
+            return {
+                "skills": [
+                    {
+                        "name": s.name,
+                        "slug": s.slug,
+                        "description": s.description,
+                        "project": s.project,
+                    }
+                    for s in skills
+                ],
+                "count": len(skills),
+            }
+
+        elif name == "context_usage":
+            group_by = args.get("group_by", "tool")
+            if group_by not in ("tool", "project", "day"):
+                raise ValueError("group_by must be one of: tool, project, day")
+            return await self._usage.stats(
+                user_id=user_id or None,
+                project=args.get("project"),
+                days=int(args.get("days", 30)),
+                group_by=group_by,
+            )
+
+        elif name == "context_score":
+            from src.models.context import ContextItem
+            items = [ContextItem(**i) for i in args["items"]]
+            scored, dropped = score_items(items, args["query"])
+            return {
+                "scored_items": [i.model_dump() for i in scored],
+                "dropped_items": [i.model_dump() for i in dropped],
+            }
+
+
+        return None
+
     async def _dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         user_id = args.get("user_id", "")
 
@@ -890,6 +1030,10 @@ class SynatyxMCPServer:
             args["project"] = slugify(args["project"])
         else:
             args.pop("project", None)
+
+        no_qdrant = await self._dispatch_no_qdrant(name, args)
+        if no_qdrant is not None:
+            return no_qdrant
 
         # An explicit project argument wins over the active-project pointer:
         # the pointer is one per-user value shared by every concurrent session,
@@ -1093,6 +1237,11 @@ class SynatyxMCPServer:
                         session_id=args.get("session_id"),
                         project=args.get("project"),
                     )
+                    if not await storage.collection_exists():
+                        retrieve_result["diagnostics"]["reason"] = (
+                            f"no collection for project {args.get('project') or 'default'}; "
+                            "nothing stored yet"
+                        )
                 except Exception:
                     logger.exception("Retrieve diagnostics failed (non-critical)")
 
@@ -1172,15 +1321,6 @@ class SynatyxMCPServer:
                 focus=args.get("focus"),
             )
             return {"status": "summarization_scheduled", **_warn}
-
-        elif name == "context_score":
-            from src.models.context import ContextItem
-            items = [ContextItem(**i) for i in args["items"]]
-            scored, dropped = score_items(items, args["query"])
-            return {
-                "scored_items": [i.model_dump() for i in scored],
-                "dropped_items": [i.model_dump() for i in dropped],
-            }
 
         elif name == "context_ingest":
             from src.models.memory_layer import MemoryLayer as ML
@@ -1397,77 +1537,6 @@ class SynatyxMCPServer:
                 **_warn,
             }
 
-        elif name == "context_task_add":
-            from src.models.task import Task, TaskPriority, TaskStatus
-            task = Task(
-                user_id=user_id,
-                title=args["title"],
-                description=args.get("description", ""),
-                priority=TaskPriority(args.get("priority", "medium")),
-                project=args.get("project"),
-                assignee=args.get("assignee"),
-            )
-            saved = await self._postgres.task_add(task)
-            return {
-                "task_id": saved.id,
-                "title": saved.title,
-                "status": saved.status,
-                "priority": saved.priority,
-                "assignee": saved.assignee,
-            }
-
-        elif name == "context_task_list":
-            from src.models.task import TaskPriority, TaskStatus
-            status_str = args.get("status", "pending")
-            priority_str = args.get("priority")
-            tasks = await self._postgres.task_list(
-                user_id=user_id,
-                status=TaskStatus(status_str) if status_str else None,
-                priority=TaskPriority(priority_str) if priority_str else None,
-                project=args.get("project"),
-                assignee=args.get("assignee"),
-                limit=args.get("limit", 50),
-            )
-            return {
-                "tasks": [
-                    {
-                        "id": t.id,
-                        "title": t.title,
-                        "description": t.description,
-                        "status": t.status,
-                        "priority": t.priority,
-                        "project": t.project,
-                        "assignee": t.assignee,
-                        "created_at": t.created_at.isoformat(),
-                    }
-                    for t in tasks
-                ],
-                "count": len(tasks),
-            }
-
-        elif name == "context_task_update":
-            from src.models.task import TaskPriority, TaskStatus
-            status_str = args.get("status")
-            priority_str = args.get("priority")
-            updated = await self._postgres.task_update(
-                task_id=args["task_id"],
-                user_id=user_id,
-                status=TaskStatus(status_str) if status_str else None,
-                priority=TaskPriority(priority_str) if priority_str else None,
-                title=args.get("title"),
-                description=args.get("description"),
-                assignee=args.get("assignee"),
-            )
-            if not updated:
-                return {"error": f"Task {args['task_id']!r} not found"}
-            return {
-                "task_id": updated.id,
-                "title": updated.title,
-                "status": updated.status,
-                "assignee": updated.assignee,
-                "updated_at": updated.updated_at.isoformat(),
-            }
-
         elif name == "context_skill_store":
             svc = await self._get_skill_service(user_id, args.get("project"))
             skill = await svc.store(
@@ -1495,44 +1564,6 @@ class SynatyxMCPServer:
                 top_k=args.get("top_k", 3),
             )
             return {"skills": results, "count": len(results)}
-
-        elif name == "context_skill_get":
-            svc = await self._get_skill_service(user_id, args.get("project"))
-            found_skill = await svc.get(
-                name=args["name"],
-                user_id=user_id,
-                project=args.get("project"),
-            )
-            if not found_skill:
-                return {"error": f"Skill {args['name']!r} not found"}
-            return {
-                "name": found_skill.name,
-                "slug": found_skill.slug,
-                "description": found_skill.description,
-                "content": found_skill.content,
-                "frontmatter": found_skill.frontmatter,
-                "project": found_skill.project,
-            }
-
-        elif name == "context_skill_list":
-            svc = await self._get_skill_service(user_id, args.get("project"))
-            skills = await svc.list_skills(
-                user_id=user_id,
-                project=args.get("project"),
-                limit=args.get("limit", 50),
-            )
-            return {
-                "skills": [
-                    {
-                        "name": s.name,
-                        "slug": s.slug,
-                        "description": s.description,
-                        "project": s.project,
-                    }
-                    for s in skills
-                ],
-                "count": len(skills),
-            }
 
         elif name == "context_skill_delete":
             svc = await self._get_skill_service(user_id, args.get("project"))
@@ -1579,17 +1610,6 @@ class SynatyxMCPServer:
                 "l3_base_ttl_days": _settings.gc.l3_base_ttl_days,
                 "grace_period_days": _settings.gc.grace_period_days,
             }
-
-        elif name == "context_usage":
-            group_by = args.get("group_by", "tool")
-            if group_by not in ("tool", "project", "day"):
-                raise ValueError("group_by must be one of: tool, project, day")
-            return await self._usage.stats(
-                user_id=user_id or None,
-                project=args.get("project"),
-                days=int(args.get("days", 30)),
-                group_by=group_by,
-            )
 
         raise ValueError(f"Unknown tool: {name}")
 

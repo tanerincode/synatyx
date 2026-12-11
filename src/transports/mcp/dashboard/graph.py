@@ -6,8 +6,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from src.transports.mcp.dashboard.common import (
-    _is_memory_collection,
     _storages,
+    _uuid_ids,
+    _valid_collection,
 )
 
 logger = logging.getLogger(__name__)
@@ -20,8 +21,7 @@ async def api_graph(request: Request) -> JSONResponse:
     qdrant, postgres = storages
 
     collection = request.query_params.get("collection", "")
-    valid = {n for n in await qdrant.get_all_collections() if _is_memory_collection(n)}
-    if collection not in valid:
+    if not await _valid_collection(request, collection, qdrant):
         return JSONResponse({"error": f"unknown collection {collection!r}"}, status_code=400)
 
     user_filter = request.query_params.get("user") or None
@@ -46,26 +46,19 @@ async def api_graph(request: Request) -> JSONResponse:
     # render instead of being dropped.
     known = {p["_id"] for p in payloads}
     scoped = qdrant.scoped(collection)
-    for edge in edges:
-        for endpoint in (edge.source_item_id, edge.target_item_id):
-            if endpoint in known:
-                continue
-            known.add(endpoint)
-            item = await scoped.get_by_id(endpoint)
-            if item is not None:
-                payloads.append(
-                    {
-                        "_id": item.id,
-                        "user_id": item.user_id,
-                        "content": item.content,
-                        "memory_layer": item.memory_layer.value,
-                        "importance": item.importance,
-                        "is_pinned": item.is_pinned,
-                        "is_deprecated": item.is_deprecated,
-                        "metadata": item.metadata,
-                        "created_at": item.created_at.isoformat() if item.created_at else None,
-                    }
-                )
+    missing = _uuid_ids(
+        list(
+        dict.fromkeys(
+            endpoint
+            for edge in edges
+            for endpoint in (edge.source_item_id, edge.target_item_id)
+            if endpoint not in known
+        )
+        )
+    )
+    # One batched fetch for every endpoint outside the scanned set.
+    for record in await scoped.retrieve_points(missing):
+        payloads.append({**(record.payload or {}), "_id": str(record.id)})
 
     present = {p["_id"] for p in payloads}
     nodes = [

@@ -46,3 +46,14 @@ test("overview screenshot at 1440 px", async ({ page }) => {
   await page.getByRole("button", { name: "Toggle theme" }).click();
   await page.screenshot({ path: "e2e/screenshots/overview-1440-light.png", fullPage: true });
 });
+
+test("the user switcher lists every user from the mock's all-collections endpoint", async ({ page }) => {
+  await page.goto("./");
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  const sw = page.getByTestId("user-switcher");
+  await sw.getByRole("button").click();
+  await expect(sw.getByRole("option", { name: /All users/ })).toBeVisible();
+  await expect(sw.getByRole("option", { name: /tombastaner/ })).toBeVisible();
+  await sw.getByRole("option", { name: /tombastaner/ }).click();
+  await expect(page).toHaveURL(/user=tombastaner/);
+});

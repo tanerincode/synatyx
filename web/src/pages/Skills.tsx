@@ -8,7 +8,7 @@ import { SkillDetail } from "./skills/SkillDetail";
 
 export default function SkillsPage() {
   const { project, user, param, setParams } = useScope();
-  const list = useApi(`skills:${project}:${user}`, () => api.skills({ user: user || undefined, project: project || undefined }));
+  const list = useApi(`skills:${project}:${user}`, (signal) => api.skills({ user: user || undefined, project: project || undefined }, signal));
   const [query, setQuery] = useState("");
 
   const shown = useMemo(() => searchSkills(list.data?.skills ?? [], query), [list.data, query]);

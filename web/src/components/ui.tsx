@@ -133,6 +133,16 @@ export function ErrorState({ error, onRetry, what = "data" }: { error: Error; on
   );
 }
 
+/** Muted line for a result the server could only partly read; Retry reloads. */
+export function PartialNote({ n, what, onRetry }: { n: number; what: string; onRetry: () => void }) {
+  return (
+    <p className="muted small" role="status" data-testid="partial-note">
+      {n} {n === 1 ? "collection" : "collections"} could not be read; {what === "totals" ? "totals are" : `${what} is`} partial.{" "}
+      <button className="btn" onClick={onRetry}>Retry</button>
+    </p>
+  );
+}
+
 // ── dialogs & toasts ────────────────────────────────────────────
 export function Dialog({ open, onClose, children, wide, label }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean; label: string }) {
   useEffect(() => {

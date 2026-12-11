@@ -9,7 +9,7 @@ import { skillKey } from "./logic";
 
 export function SkillDetail({ skill }: { skill: Skill }) {
   const toast = useToast();
-  const detail = useApi(`skill:${skillKey(skill)}:${skill.project ?? ""}`, () => api.skill(skill.slug, skill.user_id, skill.project ?? undefined));
+  const detail = useApi(`skill:${skillKey(skill)}:${skill.project ?? ""}`, (signal) => api.skill(skill.slug, skill.user_id, skill.project ?? undefined, signal));
 
   const copy = (): void => {
     navigator.clipboard.writeText(skill.slug).then(

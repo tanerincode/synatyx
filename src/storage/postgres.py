@@ -112,6 +112,10 @@ class GCLogRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+# Dashboard sentinel for "no assignee" (matches tasks.assignee IS NULL).
+TASK_UNASSIGNED = "__unassigned__"
+
+
 class TaskRow(Base):
     __tablename__ = "tasks"
 
@@ -438,6 +442,108 @@ class PostgresStorage:
             stmt = stmt.order_by(TaskRow.created_at.desc()).limit(limit)
             result = await session.execute(stmt)
             return [self._row_to_task(r) for r in result.scalars().all()]
+
+    @staticmethod
+    def _task_clauses(
+        statuses: list[TaskStatus] | None = None,
+        priority: TaskPriority | None = None,
+        assignee: str | None = None,
+        project: str | None = None,
+        user_id: str | None = None,
+    ) -> list[Any]:
+        """WHERE clauses shared by the dashboard's list, count and status-count queries."""
+        clauses: list[Any] = []
+        if statuses:
+            clauses.append(TaskRow.status.in_([x.value for x in statuses]))
+        if priority:
+            clauses.append(TaskRow.priority == priority.value)
+        if assignee == TASK_UNASSIGNED:
+            clauses.append(TaskRow.assignee.is_(None))
+        elif assignee:
+            clauses.append(TaskRow.assignee == assignee)
+        if project:
+            clauses.append(TaskRow.project == project)
+        if user_id:
+            clauses.append(TaskRow.user_id == user_id)
+        return clauses
+
+    async def task_query(
+        self,
+        statuses: list[TaskStatus] | None = None,
+        priority: TaskPriority | None = None,
+        assignee: str | None = None,
+        project: str | None = None,
+        user_id: str | None = None,
+        sort: str = "-created_at",
+        offset: int = 0,
+        limit: int = 50,
+    ) -> list[Task]:
+        """Filtered, ordered, paged tasks across users, all in SQL (dashboard use only).
+
+        `assignee=TASK_UNASSIGNED` matches tasks with no assignee. `sort` is
+        "-created_at" or "-updated_at" (newest first; id breaks ties so paging is stable).
+        """
+        order = TaskRow.updated_at if sort == "-updated_at" else TaskRow.created_at
+        stmt = (
+            select(TaskRow)
+            .where(*self._task_clauses(statuses, priority, assignee, project, user_id))
+            .order_by(order.desc(), TaskRow.id)
+            .offset(offset)
+            .limit(limit)
+        )
+        async with self._session_factory() as session:
+            result = await session.execute(stmt)
+            return [self._row_to_task(r) for r in result.scalars().all()]
+
+    async def task_count(
+        self,
+        statuses: list[TaskStatus] | None = None,
+        priority: TaskPriority | None = None,
+        assignee: str | None = None,
+        project: str | None = None,
+        user_id: str | None = None,
+    ) -> int:
+        """Exact number of tasks matching the same filters as task_query."""
+        stmt = (
+            select(func.count())
+            .select_from(TaskRow)
+            .where(*self._task_clauses(statuses, priority, assignee, project, user_id))
+        )
+        async with self._session_factory() as session:
+            return int((await session.execute(stmt)).scalar_one())
+
+    async def task_status_counts(
+        self,
+        priority: TaskPriority | None = None,
+        assignee: str | None = None,
+        project: str | None = None,
+        user_id: str | None = None,
+    ) -> dict[str, int]:
+        """Task count per status in the given scope (one GROUP BY; no status filter)."""
+        stmt = (
+            select(TaskRow.status, func.count())
+            .where(*self._task_clauses(None, priority, assignee, project, user_id))
+            .group_by(TaskRow.status)
+        )
+        async with self._session_factory() as session:
+            return {status: int(n) for status, n in (await session.execute(stmt)).all()}
+
+    async def task_assignees(
+        self, project: str | None = None, user_id: str | None = None, limit: int = 200
+    ) -> list[str]:
+        """Distinct non-null assignees in the scope, sorted, capped."""
+        stmt = (
+            select(TaskRow.assignee)
+            .where(
+                TaskRow.assignee.is_not(None),
+                *self._task_clauses(None, None, None, project, user_id),
+            )
+            .distinct()
+            .order_by(TaskRow.assignee)
+            .limit(limit)
+        )
+        async with self._session_factory() as session:
+            return [a for a in (await session.execute(stmt)).scalars().all() if a]
 
     async def task_update(
         self,

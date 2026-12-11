@@ -29,7 +29,7 @@ export function ItemDrawer({ itemId, collection, onClose, onChanged }: ItemDrawe
   // Following a related edge opens that item; it resets when the caller picks another one.
   const [nav, setNav] = useState<{ from: string | null; id: string } | null>(null);
   const id = itemId && nav && nav.from === itemId ? nav.id : itemId;
-  const { data, error, reload } = useApi(id ? `item:${collection}:${id}` : null, () => api.item(id as string, collection));
+  const { data, error, reload } = useApi(id ? `item:${collection}:${id}` : null, (signal) => api.item(id as string, collection, signal));
   const [fresh, setFresh] = useState<ItemDetail | null>(null);
   const [opt, setOpt] = useState<(Optimistic & { id: string }) | null>(null);
   const [deprecating, setDeprecating] = useState(false);

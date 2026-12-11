@@ -7,11 +7,11 @@ import { scoped, useScope } from "../lib/scope";
 import { RefreshContext, useApi } from "../lib/useApi";
 import { agentColor } from "../lib/labels";
 import { NAV, projectColor, projectsOf } from "../lib/nav";
-import { Icon, type IconName } from "./ui";
+import { Icon, PartialNote, type IconName } from "./ui";
 
-function Switcher({ label, value, color, items, onPick, onOpen, testId }: {
+function Switcher({ label, value, color, items, onPick, onOpen, testId, footer }: {
   label: string; value: string; color: string; items: { value: string; label: string; n?: number; color?: string }[];
-  onPick: (v: string) => void; onOpen?: () => void; testId: string;
+  onPick: (v: string) => void; onOpen?: () => void; testId: string; footer?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -58,6 +58,7 @@ function Switcher({ label, value, color, items, onPick, onOpen, testId }: {
             </div>
           </div>
         ))}
+        {footer}
       </div>
     </div>
   );
@@ -115,12 +116,10 @@ export function Topbar({ overview, theme, onTheme, onPalette }: { overview?: Ove
   const { bump, syncedAt } = useContext(RefreshContext);
   const projects = projectsOf(overview);
   const [wantUsers, setWantUsers] = useState(false);
-  // users across project collections; fetched only when the switcher opens
-  const usersApi = useApi(wantUsers && overview ? `users:${projects.join(",")}` : null, async () => {
-    const lists = await Promise.all([...projects, "users"].map((p) => api.users(collectionFor(p)).catch(() => ({ users: [] }))));
-    const totals = new Map<string, number>();
-    lists.flatMap((l) => l.users).forEach((u) => totals.set(u.user_id, (totals.get(u.user_id) ?? 0) + u.total));
-    return [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  // users across all collections: one request (the server aggregates), fetched only when the switcher opens
+  const usersApi = useApi(wantUsers && overview ? `users:${projects.join(",")}` : null, async (signal) => {
+    const res = await api.allUsers(signal);
+    return { users: res.users.map((u): [string, number] => [u.user_id, u.total]), failed: res.failed_collections ?? [] };
   });
   const nav = NAV.find((n) => (n.path === "/" ? loc.pathname === "/" : loc.pathname.startsWith(n.path)));
   const [, force] = useState(0);
@@ -128,7 +127,7 @@ export function Topbar({ overview, theme, onTheme, onPalette }: { overview?: Ove
     const t = setInterval(() => force((n) => n + 1), 15000);
     return () => clearInterval(t);
   }, []);
-  const userItems = [{ value: "", label: "All users" }, ...(usersApi.data ?? (user ? [[user, 0] as [string, number]] : [])).map(([u, n]) => ({ value: u, label: u, n: n || undefined, color: agentColor(u) }))];
+  const userItems = [{ value: "", label: "All users" }, ...(usersApi.data?.users ?? (user ? [[user, 0] as [string, number]] : [])).map(([u, n]) => ({ value: u, label: u, n: n || undefined, color: agentColor(u) }))];
   return (
     <header className="topbar">
       <div className="crumb">{nav?.label ?? "Synatyx"}</div>
@@ -144,7 +143,7 @@ export function Topbar({ overview, theme, onTheme, onPalette }: { overview?: Ove
         ]}
         onPick={(v) => setScope({ project: v })}
       />
-      <Switcher testId="user-switcher" label="User" value={user} color={user ? agentColor(user) : "var(--line-2)"} items={userItems} onOpen={() => setWantUsers(true)} onPick={(v) => setScope({ user: v })} />
+      <Switcher testId="user-switcher" label="User" value={user} color={user ? agentColor(user) : "var(--line-2)"} items={userItems} onOpen={() => setWantUsers(true)} onPick={(v) => setScope({ user: v })} footer={usersApi.data?.failed.length ? <PartialNote n={usersApi.data.failed.length} what="user list" onRetry={bump} /> : undefined} />
       <button className="search-btn" onClick={onPalette} aria-label="Open command palette">
         <Icon name="search" />
         <span className="lbl">Search or jump to…</span>
@@ -178,7 +177,7 @@ interface PalItem {
   sub?: string;
   run: () => void;
 }
-export function Palette({ open, onClose, onTheme, onNewBrief, projects }: { open: boolean; onClose: () => void; onTheme: () => void; onNewBrief: () => void; projects: string[] }) {
+export function Palette({ open, onClose, onTheme, onNewBrief, projects, briefs: briefList }: { open: boolean; onClose: () => void; onTheme: () => void; onNewBrief: () => void; projects: string[]; briefs?: Brief[] }) {
   const navigate = useNavigate();
   const [sp] = useSearchParams();
   const { project, setScope } = useScope();
@@ -186,16 +185,15 @@ export function Palette({ open, onClose, onTheme, onNewBrief, projects }: { open
   const [sel, setSel] = useState(0);
   const [debounced, setDebounced] = useState("");
   useEffect(() => {
-    const t = setTimeout(() => setDebounced(q.trim()), 180);
+    const t = setTimeout(() => setDebounced(q.trim()), 250);
     return () => clearTimeout(t);
   }, [q]);
-  const briefs = useApi(open ? "pal:briefs" : null, () => api.briefs());
   const memCollection = collectionFor(project || projects[0] || "users");
-  const mems = useApi(open && debounced.length > 1 ? `pal:mem:${memCollection}:${debounced}` : null, () => api.itemsPage({ collection: memCollection, q: debounced, limit: 6 }));
+  const mems = useApi(open && debounced.length > 1 ? `pal:mem:${memCollection}:${debounced}` : null, (signal) => api.itemsPage({ collection: memCollection, q: debounced, limit: 6 }, signal));
   const ql = q.toLowerCase();
   const items: PalItem[] = [
     ...NAV.filter((n) => n.label.toLowerCase().includes(ql)).map((n) => ({ group: "Pages", icon: n.icon, text: n.label, sub: "go to", run: () => navigate(scoped(n.path, sp)) })),
-    ...(briefs.data?.briefs ?? [])
+    ...(briefList ?? [])
       .filter((b) => b.title.toLowerCase().includes(ql) || b.slug.includes(ql))
       .slice(0, 6)
       .map((b) => ({ group: "Briefs", icon: "briefs" as const, text: b.title, sub: `${b.status.replace("_", " ")} · ${b.project}`, run: () => navigate(scoped(`/briefs/${b.id}`, sp, { owner: b.user_id })) })),

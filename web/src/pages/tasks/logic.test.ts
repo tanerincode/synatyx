@@ -1,14 +1,18 @@
 import type { Task } from "../../api/types";
 import {
-  countOpen,
   DEFAULT_STATUSES,
-  filterTasks,
   groupByStatus,
+  openOf,
+  PAGE_SIZE,
+  parsePage,
   parsePriority,
   parseStatuses,
   patchFor,
   serializeStatuses,
+  tasksKey,
   toggleStatus,
+  toTasksQuery,
+  totalOf,
   UNASSIGNED,
   withEdits,
   type TaskFilters,
@@ -48,27 +52,35 @@ describe("status filter", () => {
   });
 });
 
-describe("filterTasks", () => {
-  const rows = [
-    task({ id: "a", status: "pending", priority: "high", assignee: "synatyx-w2" }),
-    task({ id: "b", status: "done", priority: "low", project: "kai", user_id: "kai-bot" }),
-    task({ id: "c", status: "cancelled", priority: "low" }),
-  ];
-  it("filters by status, priority, project and user", () => {
-    const ids = (f: Partial<TaskFilters>): string[] => filterTasks(rows, { ...NO_FILTER, ...f }).map((t) => t.id);
-    expect(ids({})).toEqual(["a", "b", "c"]);
-    expect(ids({ statuses: DEFAULT_STATUSES })).toEqual(["a", "b"]);
-    expect(ids({ priority: "low" })).toEqual(["b", "c"]);
-    expect(ids({ project: "kai" })).toEqual(["b"]);
-    expect(ids({ user: "kai-bot" })).toEqual(["b"]);
+describe("toTasksQuery", () => {
+  it("sends the scope and filters to the server, leaving empty ones out", () => {
+    expect(toTasksQuery(NO_FILTER)).toEqual({
+      status: NO_FILTER.statuses, priority: undefined, assignee: undefined, project: undefined, user: undefined, offset: 0, limit: PAGE_SIZE,
+    });
+    const q = toTasksQuery({ statuses: ["done"], priority: "high", assignee: UNASSIGNED, project: "kai", user: "kai-bot" }, 2);
+    expect(q).toMatchObject({ status: ["done"], priority: "high", assignee: "__unassigned__", project: "kai", user: "kai-bot", offset: 2 * PAGE_SIZE });
   });
-  it("filters by assignee, including unassigned", () => {
-    const ids = (assignee: string): string[] => filterTasks(rows, { ...NO_FILTER, assignee }).map((t) => t.id);
-    expect(ids("synatyx-w2")).toEqual(["a"]);
-    expect(ids(UNASSIGNED)).toEqual(["b", "c"]);
+  it("keys every input, so a changed filter or page refetches", () => {
+    const a = tasksKey(toTasksQuery(NO_FILTER, 0));
+    expect(tasksKey(toTasksQuery(NO_FILTER, 1))).not.toBe(a);
+    expect(tasksKey(toTasksQuery({ ...NO_FILTER, assignee: UNASSIGNED }, 0))).not.toBe(a);
+    expect(tasksKey(toTasksQuery({ ...NO_FILTER, statuses: ["done"] }, 0))).not.toBe(a);
   });
-  it("counts open tasks", () => {
-    expect(countOpen(rows)).toBe(1);
+  it("reads the page from the URL (1-based) and never goes below the first", () => {
+    expect(parsePage("")).toBe(0);
+    expect(parsePage("1")).toBe(0);
+    expect(parsePage("3")).toBe(2);
+    expect(parsePage("-4")).toBe(0);
+    expect(parsePage("x")).toBe(0);
+  });
+});
+
+describe("counts", () => {
+  it("open is pending plus in progress; total is every status", () => {
+    const c = { pending: 400, in_progress: 7, done: 450, cancelled: 10 };
+    expect(openOf(c)).toBe(407);
+    expect(totalOf(c)).toBe(867);
+    expect(openOf({})).toBe(0);
   });
   it("validates priority", () => {
     expect(parsePriority("high")).toBe("high");
