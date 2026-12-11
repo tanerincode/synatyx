@@ -20,6 +20,18 @@ class QdrantSettings(BaseSettings):
     port: int = 6333
     collection_name: str = "ctx_default"
     vector_size: int = 1536
+    # Full-text index on memory `content` (QDRANT_CONTENT_TEXT_INDEX). Off by
+    # default: it is far bigger than the scalar indexes; see
+    # docs/notes/payload-index-backfill.md.
+    content_text_index: bool = False
+    # QDRANT_BUILD_INDEXES_ON_EXISTING. Off by default: a request or a restart never
+    # creates a payload index on a collection that already exists (an index build on
+    # a big collection is heavy and maps memory); only a collection created by this
+    # process gets the full schema. Existing collections are brought up to date,
+    # deliberately and in batches, by scripts/ensure_payload_indexes.py --apply (see
+    # docs/notes/payload-index-backfill.md). On: the old behaviour, ensure the full
+    # schema (wait=false) the first time an existing collection is touched.
+    build_indexes_on_existing: bool = False
 
     model_config = SettingsConfigDict(
         env_prefix="QDRANT_",

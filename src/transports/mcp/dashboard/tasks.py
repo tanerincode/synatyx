@@ -31,26 +31,81 @@ def _task_json(t: Task) -> dict[str, Any]:
     }
 
 
+_SORTS = ("-created_at", "-updated_at")
+_DEFAULT_LIMIT = 50
+_MAX_LIMIT = 200
+_MAX_ASSIGNEES = 200
+
+
+def _int_param(request: Request, name: str, default: int) -> int | None:
+    raw = request.query_params.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+
+
 async def api_tasks(request: Request) -> JSONResponse:
-    """Tasks across all users, optionally filtered by status."""
+    """Tasks across all users: filtered, sorted and paged in SQL.
+
+    Query: status (comma list or "all"), priority, assignee ("__unassigned__" = none),
+    project, user, sort (-created_at | -updated_at), offset, limit (<= 200).
+    `total` counts the same filter; `counts.by_status` ignores the status filter.
+    """
     storages = _storages(request)
     if storages is None:
         return JSONResponse({"error": "server not ready"}, status_code=503)
     _, postgres = storages
+    qp = request.query_params
 
-    status_raw = request.query_params.get("status") or None
-    status = None
+    statuses: list[TaskStatus] | None = None
+    status_raw = qp.get("status") or ""
     if status_raw and status_raw != "all":
+        statuses = []
+        for part in status_raw.split(","):
+            try:
+                statuses.append(TaskStatus(part.strip()))
+            except ValueError:
+                return JSONResponse({"error": f"invalid status {part!r}"}, status_code=400)
+    priority: TaskPriority | None = None
+    if qp.get("priority"):
         try:
-            status = TaskStatus(status_raw)
+            priority = TaskPriority(qp["priority"])
         except ValueError:
-            return JSONResponse({"error": f"invalid status {status_raw!r}"}, status_code=400)
+            return JSONResponse({"error": f"invalid priority {qp['priority']!r}"}, status_code=400)
+    sort = qp.get("sort") or "-created_at"
+    if sort not in _SORTS:
+        return JSONResponse({"error": f"invalid sort {sort!r}"}, status_code=400)
+    offset = _int_param(request, "offset", 0)
+    limit = _int_param(request, "limit", _DEFAULT_LIMIT)
+    if offset is None or limit is None:
+        return JSONResponse({"error": "offset and limit must be integers"}, status_code=400)
+    offset = max(0, offset)
+    limit = min(max(1, limit), _MAX_LIMIT)
 
-    tasks = await postgres.task_list_all(status=status, limit=100)
+    scope = {
+        "assignee": qp.get("assignee") or None,
+        "project": qp.get("project") or None,
+        "user_id": qp.get("user") or None,
+    }
+    tasks = await postgres.task_query(
+        statuses=statuses, priority=priority, sort=sort, offset=offset, limit=limit, **scope
+    )
+    total = await postgres.task_count(statuses=statuses, priority=priority, **scope)
+    by_status = await postgres.task_status_counts(priority=priority, **scope)
+    assignees = await postgres.task_assignees(
+        project=scope["project"], user_id=scope["user_id"], limit=_MAX_ASSIGNEES
+    )
     return JSONResponse(
         {
             "count": len(tasks),
+            "total": total,
+            "offset": offset,
             "tasks": [_task_json(t) for t in tasks],
+            "counts": {"by_status": by_status},
+            "assignees": assignees,
         }
     )
 

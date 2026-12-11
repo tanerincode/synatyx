@@ -18,6 +18,8 @@ test("filter, edit inline and switch to the board", async ({ page }) => {
 
   await page.getByLabel("Priority filter").selectOption("high");
   await expect(page).toHaveURL(/priority=high/);
+  // the server filters now, so wait for the refetched rows
+  await expect(rows.first().getByLabel(/Priority of/)).toHaveValue("high");
   const high = await rows.count();
   expect(high).toBeGreaterThan(0);
   expect(high).toBeLessThan(visible + 1);

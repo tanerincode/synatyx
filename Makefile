@@ -34,6 +34,7 @@ help:
 	@echo "    make test        Run pytest"
 	@echo "    make web-check   Dashboard (web/): typecheck + lint + vitest + build"
 	@echo "    make check       lint + typecheck + test (+ web-check when web/ and node exist)"
+	@echo "    make bench       Seed a LOCAL stack and time the dashboard API (docs/local-setup.md)"
 	@echo ""
 
 # ── Run ───────────────────────────────────────────────────────────────────────
@@ -131,6 +132,24 @@ web-check-if-present:
 	else \
 		echo "web-check skipped: no $(WEB)/ or no node on PATH"; \
 	fi
+
+# ── Dashboard benchmark ───────────────────────────────────────────────────────
+# Local only (both scripts refuse non-localhost hosts). Needs a Qdrant/Postgres you can
+# fill and a server running against them; see "Dashboard benchmark" in docs/local-setup.md.
+# The defaults are the ports of scripts/bench/docker-compose.bench.yml, never a normal dev stack:
+# bench-seeding 449+ collections into a dev Qdrant can push it to its vm.max_map_count limit.
+# Override with e.g. make bench BENCH_QDRANT_PORT=6334 BENCH_URL=http://127.0.0.1:9000
+BENCH_QDRANT_PORT ?= 16333
+BENCH_PG_PORT ?= 15432
+BENCH_URL ?= http://127.0.0.1:19000
+BENCH_RUNS ?= 10
+BENCH_COLD ?= 0
+BENCH_JSON ?= /tmp/synatyx-bench-result.json
+
+.PHONY: bench
+bench:
+	$(PYTHON) scripts/bench_seed.py --reset --qdrant-port $(BENCH_QDRANT_PORT) --pg-port $(BENCH_PG_PORT)
+	$(PYTHON) scripts/bench_dashboard.py --base-url $(BENCH_URL) --runs $(BENCH_RUNS) --cold $(BENCH_COLD) --json $(BENCH_JSON)
 
 .PHONY: web-e2e
 web-e2e: web-install

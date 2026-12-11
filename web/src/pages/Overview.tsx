@@ -1,11 +1,13 @@
+import { useContext } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, collectionFor } from "../api/client";
 import { LAYER_NAMES, LAYERS } from "../api/types";
-import { Agent, ErrorState, Icon, SkeletonBlock, StatusChip, type IconName } from "../components/ui";
+import { Agent, ErrorState, Icon, PartialNote, SkeletonBlock, StatusChip, type IconName } from "../components/ui";
 import { ago, fmt, usd } from "../lib/format";
 import { useShell } from "../lib/nav";
 import { scoped, useScope } from "../lib/scope";
-import { useApi } from "../lib/useApi";
+import { RefreshContext, useApi } from "../lib/useApi";
+import { openOf } from "./tasks/logic";
 
 function Spark({ values, color }: { values: number[]; color: string }) {
   if (values.length < 2) return null;
@@ -36,8 +38,10 @@ export function OverviewPage() {
   const { overview } = useShell();
   const [sp] = useSearchParams();
   const { project, user } = useScope();
+  const { bump } = useContext(RefreshContext);
   const briefs = useApi(`ov:briefs:${project}`, (signal) => api.briefs({ project: project || undefined }, signal));
-  const tasks = useApi("ov:tasks", (signal) => api.tasks("all", signal));
+  // KPI counts and the activity feed come from one scoped request; no task table is fetched whole.
+  const tasks = useApi(`ov:tasks:${project}:${user}`, (signal) => api.tasks({ project: project || undefined, user: user || undefined, sort: "-updated_at", limit: 10 }, signal));
   const usage = useApi(`ov:usage:${project}:${user}`, (signal) => api.usage(30, { project: project || undefined, user: user || undefined }, signal));
   const skills = useApi(`ov:skills:${user}`, (signal) => api.skills({ user: user || undefined }, signal));
   const hygiene = useApi(project ? `ov:hyg:${project}:${user}` : null, (signal) => api.hygiene(collectionFor(project), user || undefined, signal));
@@ -47,8 +51,8 @@ export function OverviewPage() {
   const projCol = overview.collections.find((c) => c.slug === project);
   const t = project && projCol ? projCol : overview.totals;
   const bs = briefs.data?.briefs ?? [];
-  const ts = (tasks.data?.tasks ?? []).filter((x) => (!project || x.project === project) && (!user || x.user_id === user));
-  const openTasks = ts.filter((x) => x.status === "pending" || x.status === "in_progress");
+  const ts = tasks.data?.tasks ?? [];
+  const taskCounts = tasks.data?.counts.by_status ?? {};
   const mx = Math.max(1, ...cols.map((c) => c.active));
   const blocked = bs.filter((b) => b.status === "blocked");
 
@@ -57,7 +61,7 @@ export function OverviewPage() {
   ];
   if (hygiene.data) {
     const h = hygiene.data;
-    if (h.stale.length) attention.push({ icon: "file", color: "var(--warn)", title: `${h.stale.length} memories possibly stale`, detail: "Their source files changed since they were stored", to: scoped("/memories", sp, { stale: "1" }) });
+    if (h.stale.length) attention.push({ icon: "file", color: "var(--warn)", title: `${h.stale.length} memories possibly stale`, detail: "Their source files changed since they were stored", to: scoped("/hygiene", sp) });
     if (h.expiring_7d) attention.push({ icon: "clock", color: "var(--rose)", title: `${h.expiring_7d} items expire in 7 days`, detail: "Unpinned items past their decay window", to: scoped("/hygiene", sp) });
     if (h.duplicates.length) attention.push({ icon: "dup", color: "var(--r-alternative_to)", title: `${h.duplicates.length} duplicate suggestions`, detail: "alternative_to pairs waiting for keep / deprecate", to: scoped("/hygiene", sp) });
   }
@@ -86,13 +90,14 @@ export function OverviewPage() {
         </Kpi>
         <Kpi label="Deprecated" value={t.deprecated} note="GC removes them later" />
         <Kpi label="Pinned" value={t.pinned} note="checkpoints, protected" />
-        <Kpi label="Open tasks" value={tasks.data ? openTasks.length : "…"} note={`${ts.filter((x) => x.status === "in_progress").length} in progress`} />
+        <Kpi label="Open tasks" value={tasks.data ? fmt(openOf(taskCounts)) : "…"} note={`${fmt(taskCounts.in_progress ?? 0)} in progress`} />
         <Kpi label="Active briefs" value={briefs.data ? bs.filter((b) => ["assigned", "in_progress", "blocked"].includes(b.status)).length : "…"} note={<><span style={{ color: "var(--s-blocked)" }}>{blocked.length} blocked</span> · {bs.filter((b) => b.status === "draft").length} draft</>} />
         <Kpi label="Skills" value={skills.data ? skills.data.skills.length : "…"} note={user ? `for ${user}` : "all users"} />
         <Kpi label="Cost · 30 d" value={usage.data ? usd(usage.data.totals.embedding_cost_usd) : "…"} note="embeddings">
           <Spark values={days.map((d) => d.embedding_tokens)} color="var(--violet)" />
         </Kpi>
       </div>
+      {!!overview.failed_collections?.length && <PartialNote n={overview.failed_collections.length} what="totals" onRetry={bump} />}
       <div className="ov-grid">
         <div className="grid">
           <div className="card">

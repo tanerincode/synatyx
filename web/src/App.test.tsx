@@ -14,7 +14,8 @@ const overview = {
 const fixtures: Record<string, unknown> = {
   "/overview": overview,
   "/briefs": { briefs: [{ id: "b1", slug: "x", title: "Fix the thing", project: "synatyx", assignee: "w2", status: "blocked", version: 1, user_id: "tom", updated_at: "2026-10-19T10:00:00Z", last_report: { text: "waiting on #22", agent: "w2", at: "2026-10-19T10:00:00Z" } }] },
-  "/tasks": { tasks: [] },
+  "/users": { count: 2, users: [{ user_id: "tanertombas", total: 9, collections: 2 }, { user_id: "tombastaner", total: 4, collections: 1 }], approximate_collections: [] },
+  "/tasks": { count: 0, total: 0, offset: 0, tasks: [], counts: { by_status: {} }, assignees: [] },
   "/usage": { days: 30, totals: { calls: 1, input_tokens: 1, output_tokens: 1, embedding_tokens: 1000, embedding_cost_usd: 0.02 }, by_tool: [], by_project: [], by_day: [] },
   "/skills": { skills: [] },
   "/hygiene": { collection: "ctx_synatyx", generated_at: "", expiring_7d: 0, deprecated: 0, pending_hard_delete: 0, protected: 0, duplicates: [], stale: [] },
@@ -89,11 +90,100 @@ describe("App", () => {
     expect(calls("/briefs")).toBe(1);
   });
 
+  it("has no Stale-only filter or row tag on Memories, and links to Hygiene instead", async () => {
+    sessionStorage.setItem("synatyx_admin_key", "k");
+    window.history.pushState({}, "", "/dashboard/memories?project=synatyx&user=tom");
+    render(<App />);
+    await screen.findByRole("heading", { name: "Memories", level: 1 });
+    expect(screen.queryByLabelText("Stale only")).not.toBeInTheDocument();
+    expect(screen.queryByText("possibly stale")).not.toBeInTheDocument();
+    const link = await screen.findByRole("link", { name: /Possibly stale memories/ });
+    expect(link.getAttribute("href")).toBe("/dashboard/hygiene?project=synatyx&user=tom");
+    expect(calls("/hygiene")).toBe(0); // no extra request just for a link
+    const [url] = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(([u]) => String(u).includes("/items")) as [string];
+    expect(new URL(url, "http://x").searchParams.has("stale")).toBe(false);
+  });
+
+  it("redirects an old /memories?stale=1 link to Hygiene with the scope kept", async () => {
+    sessionStorage.setItem("synatyx_admin_key", "k");
+    window.history.pushState({}, "", "/dashboard/memories?project=synatyx&user=tom&stale=1");
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Hygiene", level: 1 })).toBeInTheDocument();
+    expect(window.location.pathname + window.location.search).toBe("/dashboard/hygiene?project=synatyx&user=tom");
+    expect(calls("/items")).toBe(0);
+  });
+
+  it("fills the user switcher with ONE request, however many collections there are", async () => {
+    sessionStorage.setItem("synatyx_admin_key", "k");
+    render(<App />);
+    const sw = await screen.findByTestId("user-switcher");
+    expect(calls("/users")).toBe(0); // lazy: nothing until the switcher opens
+    await userEvent.click(within(sw).getByRole("button"));
+    const opts = await within(sw).findAllByRole("option");
+    expect(opts.map((o) => o.textContent)).toEqual([expect.stringMatching(/All users/), expect.stringMatching(/tanertombas/), expect.stringMatching(/tombastaner/)]);
+    expect(calls("/users")).toBe(1);
+    const [url] = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.find(([u]) => String(u).includes("/users")) as [string];
+    expect(new URL(url, "http://x").searchParams.has("collection")).toBe(false); // no per-collection calls
+  });
+
   it("returns to the key screen when the server rejects the key", async () => {
     sessionStorage.setItem("synatyx_admin_key", "wrong");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 })));
     render(<App />);
     expect(await screen.findByText(/That key was rejected/)).toBeInTheDocument();
     expect(sessionStorage.getItem("synatyx_admin_key")).toBeNull();
+  });
+
+  describe("partial results", () => {
+    const withFailure = (): void => {
+      fixtures["/overview"] = {
+        ...overview,
+        totals: { ...overview.totals, failed_collections: 1 },
+        collections: [...overview.collections, { collection: "ctx_bad", slug: "bad", is_user_global: false, error: true }],
+        failed_collections: ["ctx_bad"],
+      };
+    };
+    afterEach(() => {
+      fixtures["/overview"] = overview;
+      fixtures["/users"] = { count: 2, users: [{ user_id: "tanertombas", total: 9, collections: 2 }, { user_id: "tombastaner", total: 4, collections: 1 }], approximate_collections: [] };
+    });
+
+    it("shows one muted warning under the KPIs, and Retry refetches", async () => {
+      sessionStorage.setItem("synatyx_admin_key", "k");
+      withFailure();
+      render(<App />);
+      const note = await screen.findByTestId("partial-note");
+      expect(note).toHaveTextContent("1 collection could not be read; totals are partial.");
+      expect(calls("/overview")).toBe(1);
+      await userEvent.click(within(note).getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(calls("/overview")).toBe(2));
+    });
+
+    it("does not list the failed collection as a project", async () => {
+      sessionStorage.setItem("synatyx_admin_key", "k");
+      withFailure();
+      render(<App />);
+      const sw = await screen.findByTestId("project-switcher");
+      await userEvent.click(within(sw).getByRole("button"));
+      const opts = (await within(sw).findAllByRole("option")).map((o) => o.textContent);
+      expect(opts.some((t) => /bad/.test(t ?? ""))).toBe(false);
+      expect(opts.some((t) => /synatyx/.test(t ?? ""))).toBe(true);
+    });
+
+    it("shows no warning when every collection was read", async () => {
+      sessionStorage.setItem("synatyx_admin_key", "k");
+      render(<App />);
+      await screen.findByTitle("server version · commit");
+      expect(screen.queryByTestId("partial-note")).toBeNull();
+    });
+
+    it("shows the same note in the user switcher footer", async () => {
+      sessionStorage.setItem("synatyx_admin_key", "k");
+      fixtures["/users"] = { count: 1, users: [{ user_id: "tanertombas", total: 9, collections: 1 }], approximate_collections: [], failed_collections: ["ctx_a", "ctx_b"] };
+      render(<App />);
+      const sw = await screen.findByTestId("user-switcher");
+      await userEvent.click(within(sw).getByRole("button"));
+      expect(await within(sw).findByTestId("partial-note")).toHaveTextContent("2 collections could not be read; user list is partial.");
+    });
   });
 });

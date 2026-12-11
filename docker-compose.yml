@@ -1,6 +1,6 @@
 services:
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.17.1
     container_name: context_engine_qdrant
     volumes:
       - qdrant_data:/qdrant/storage

@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { IndexInfo } from "../api/types";
-import { EmptyState, ErrorState, Icon, SkeletonBlock, SkeletonRows } from "../components/ui";
+import { EmptyState, ErrorState, Icon, PartialNote, SkeletonBlock, SkeletonRows } from "../components/ui";
 import { ago, fmt } from "../lib/format";
 import { useScope } from "../lib/scope";
-import { useApi } from "../lib/useApi";
+import { RefreshContext, useApi } from "../lib/useApi";
 import { ChunkCard } from "./codeindex/ChunkList";
 import { FileTree } from "./codeindex/FileTree";
 import { languageColor } from "./codeindex/tree";
@@ -80,9 +80,14 @@ function Detail({ index }: { index: IndexInfo }) {
     return () => clearTimeout(t);
   }, [text, q, setParams]);
 
-  const query = q || file;
   const graph = useApi(`ci:graph:${index.collection}`, (signal) => api.indexGraph(index.collection, signal));
-  const chunks = useApi(`ci:chunks:${index.collection}:${query}`, (signal) => api.indexChunks(index.collection, query, CHUNK_LIMIT, signal));
+  // A search wins over a clicked node, as before. A clicked FILE asks for that exact path; a clicked
+  // directory is not a path in the index, so it keeps filtering by substring (every file under it).
+  const isFile = !!file && !!graph.data?.nodes.some((n) => n.id === `f:${file}`);
+  const filter = q ? { q } : isFile ? { path: file } : file ? { q: file } : {};
+  const query = q || file;
+  const waitingForTree = !q && !!file && !graph.data; // can't tell file from directory yet
+  const chunks = useApi(waitingForTree ? null : `ci:chunks:${index.collection}:${isFile ? "path" : "q"}:${query}`, (signal) => api.indexChunks(index.collection, filter, CHUNK_LIMIT, signal));
 
   return (
     <div className="ci-split">
@@ -127,7 +132,7 @@ function Detail({ index }: { index: IndexInfo }) {
           <SkeletonBlock lines={6} />
         ) : chunks.data.chunks.length === 0 ? (
           <EmptyState icon="code" title="No chunks match">
-            {query ? <>Nothing in this index has a path or symbol containing “{query}”.</> : "This index has no chunks yet."}
+            {q ? <>Nothing in this index has a path or symbol containing “{q}”.</> : file ? <>No chunks are indexed for “{file}”.</> : "This index has no chunks yet."}
           </EmptyState>
         ) : (
           chunks.data.chunks.map((c) => <ChunkCard key={`${c.path}:${c.chunk_index}`} chunk={c} />)
@@ -140,9 +145,19 @@ function Detail({ index }: { index: IndexInfo }) {
 export default function CodeIndexPage() {
   const { project, param, setParams } = useScope();
   const indexes = useApi("ci:indexes", (signal) => api.indexes(signal));
+  const { bump } = useContext(RefreshContext);
+  const emptyCount = indexes.data?.empty_count ?? 0;
+  const failed = indexes.data?.failed_collections ?? [];
   const all = indexes.data?.indexes ?? [];
   const shown = project ? all.filter((i) => i.project === project) : all;
   const selected = shown.find((i) => i.collection === param("index")) ?? shown[0];
+
+  const notes = (
+    <>
+      {emptyCount > 0 && <p className="muted small" data-testid="empty-indexes">{emptyCount} empty {emptyCount === 1 ? "index" : "indexes"} hidden</p>}
+      {failed.length > 0 && <PartialNote n={failed.length} what="index list" onRetry={bump} />}
+    </>
+  );
 
   return (
     <>
@@ -157,14 +172,18 @@ export default function CodeIndexPage() {
       ) : !indexes.data ? (
         <div className="card flush table-wrap"><table><SkeletonRows rows={3} cols={5} /></table></div>
       ) : shown.length === 0 ? (
-        <div className="card">
-          <EmptyState icon="code" title={project ? `No code index for ${project}` : "No code indexes yet"}>
-            Run the local indexer in a repository (or push files with <span className="mono">context_index_push</span>) and its index appears here.
-          </EmptyState>
-        </div>
+        <>
+          <div className="card">
+            <EmptyState icon="code" title={project ? `No code index for ${project}` : "No code indexes yet"}>
+              Run the local indexer in a repository (or push files with <span className="mono">context_index_push</span>) and its index appears here.
+            </EmptyState>
+          </div>
+          {notes}
+        </>
       ) : (
         <>
           <IndexTable indexes={shown} selected={selected?.collection ?? ""} onSelect={(c) => setParams({ index: c, file: null, q: null })} />
+          {notes}
           {selected && <Detail key={selected.collection} index={selected} />}
         </>
       )}

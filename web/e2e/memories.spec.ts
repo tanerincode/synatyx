@@ -61,12 +61,22 @@ test("memories: deprecate with a reason, then restore", async ({ page }) => {
   await expect(drawer.getByRole("button", { name: "Deprecate" })).toBeVisible();
 });
 
-test("memories: stale filter and a shareable drawer link", async ({ page }) => {
-  await page.goto("./memories?project=synatyx&stale=1");
+test("memories: no stale filter or tag, a Hygiene link, ?stale=1 redirects, shareable drawer link", async ({ page }) => {
+  await page.goto("./memories?project=synatyx");
   const rows = page.locator("#mem-table tbody tr[data-id]");
   await expect(rows.first()).toBeVisible();
-  for (const tag of await rows.locator(".tag.warn").allTextContents()) expect(tag).toContain("possibly stale");
-  await expect(rows.first().locator(".tag.warn")).toContainText("possibly stale");
+  await expect(page.getByLabel("Stale only")).toHaveCount(0);
+  await expect(rows.locator(".tag.warn")).toHaveCount(0);
+  await page.getByRole("link", { name: /Possibly stale memories/ }).click();
+  await expect(page).toHaveURL(/\/hygiene\?project=synatyx/);
+  await expect(page.getByRole("heading", { name: "Hygiene", level: 1 })).toBeVisible();
+
+  await page.goto("./memories?project=synatyx&stale=1");
+  await expect(page).toHaveURL(/\/hygiene\?project=synatyx$/);
+  await expect(page.getByRole("heading", { name: "Possibly stale" })).toBeVisible();
+
+  await page.goto("./memories?project=synatyx");
+  await expect(rows.first()).toBeVisible();
   const id = await rows.first().getAttribute("data-id");
   await page.goto(`./memories?project=synatyx&item=${id}`);
   await expect(page.getByRole("dialog", { name: "Memory detail" }).getByText(id as string)).toBeVisible();

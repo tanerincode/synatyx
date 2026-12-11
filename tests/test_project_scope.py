@@ -109,7 +109,11 @@ async def test_get_storage_for_ignores_pointer(monkeypatch: pytest.MonkeyPatch) 
     async def no_init(self: QdrantStorage) -> None:
         return None
 
+    async def not_there(self: QdrantStorage) -> bool:
+        return False
+
     monkeypatch.setattr(QdrantStorage, "init_collection", no_init)
+    monkeypatch.setattr(QdrantStorage, "collection_exists", not_there)
 
     redis = FakeRedis()
     default = QdrantStorage(host="localhost", port=6333, collection_name="ctx_default")

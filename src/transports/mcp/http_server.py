@@ -24,7 +24,7 @@ from src.config import settings
 from src.core.message import AUTH_SCOPE_KEY
 from src.core.oauth import SynatyxOAuthProvider
 from src.storage.postgres import PostgresStorage
-from src.storage.qdrant import QdrantStorage
+from src.storage.qdrant import QdrantStorage, log_index_build_mode
 from src.storage.redis import RedisStorage
 from src.transports.mcp.dashboard import DASHBOARD_ROUTES
 from src.transports.mcp.oauth import (
@@ -188,6 +188,7 @@ async def lifespan(_app: Starlette) -> AsyncIterator[None]:
         port=settings.qdrant.port,
         collection_name=settings.qdrant.collection_name,
     )
+    log_index_build_mode()
     await qdrant.init_collection()
 
     redis = RedisStorage(url=settings.redis.url)

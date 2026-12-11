@@ -11,14 +11,18 @@ dependencies = [
     "pydantic>=2.7.0",
     "pydantic-settings>=2.3.0",
     # Vector DB
-    "qdrant-client>=1.10.0",
+    # <1.18: the image installs unlocked and now resolves 1.20 against the pinned Qdrant server 1.17.1; uv.lock is on 1.17.1
+    "qdrant-client>=1.10.0,<1.18",
     # Cache & Pub/Sub
-    "redis[hiredis]>=5.0.0",
+    # <8: the image installs unlocked and now resolves redis 8; uv.lock is on 7
+    "redis[hiredis]>=5.0.0,<8",
     # PostgreSQL (async ORM)
-    "sqlalchemy[asyncio]>=2.0.0",
+    # <2.1: the image installs unlocked and now resolves sqlalchemy 2.1; uv.lock is on 2.0
+    "sqlalchemy[asyncio]>=2.0.0,<2.1",
     "asyncpg>=0.29.0",
     "alembic>=1.13.0",
-    "openai>=1.35.0",
+    # <3: the image installs unlocked and now resolves openai 3; uv.lock is on 2
+    "openai>=1.35.0,<3",
     # MCP — pinned below 2.0: the Dockerfile installs from pyproject (not
     # uv.lock), and mcp 2.0 removed mcp.server.fastmcp, breaking fresh builds
     "mcp>=1.28.1,<2",
@@ -64,5 +68,5 @@ strict = true
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
-markers = ["integration: needs a reachable Postgres (see tests/integration/conftest.py)"]
+markers = ["integration: needs a reachable Postgres or Qdrant (see tests/integration/)"]
 

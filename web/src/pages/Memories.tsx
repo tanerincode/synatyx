@@ -1,24 +1,36 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link, Navigate, useSearchParams } from "react-router-dom";
 import { api, collectionFor } from "../api/client";
 import { LAYERS, ORIGINS } from "../api/types";
 import { EmptyState, ErrorState, Icon, LayerPill, ProjTag, SkeletonRows } from "../components/ui";
 import { ago, fmt, short } from "../lib/format";
 import { useShell } from "../lib/nav";
-import { useScope } from "../lib/scope";
+import { scoped, useScope } from "../lib/scope";
 import { useApi } from "../lib/useApi";
 import { ItemDrawer } from "./memories/ItemDrawer";
 import { DATE_PRESETS, hasActiveFilters, nextSort, PAGE_SIZES, pageInfo, parseFilters, queryKey, toQuery } from "./memories/query";
 
 const TYPES = ["attempt", "decision", "checkpoint", "skill"];
 
-export default function MemoriesPage() {
+/** Staleness left the list: an old ?stale=1 link lands on Hygiene, scope kept. */
+export default function MemoriesRoute() {
+  const [sp] = useSearchParams();
+  if (sp.get("stale") === "1") {
+    const keep = sp.get("collection");
+    return <Navigate replace to={scoped("/hygiene", sp, keep ? { collection: keep } : {})} />;
+  }
+  return <MemoriesPage />;
+}
+
+function MemoriesPage() {
+  const [sp] = useSearchParams();
   const { project, user, param, setParams } = useScope();
   const { projects } = useShell();
   // Without a project the first one is shown, like the prototype. ?collection= picks the global one.
   const collection = param("collection") || collectionFor(project || projects[0] || "");
   const ready = !!project || !!param("collection") || projects.length > 0;
   const f = parseFilters(param);
-  const query = useMemo(() => toQuery(f, collection, user), [f.q, f.layer, f.origin, f.type, f.range, f.stale, f.deprecated, f.sort, f.dir, f.page, f.size, collection, user]); // eslint-disable-line react-hooks/exhaustive-deps
+  const query = useMemo(() => toQuery(f, collection, user), [f.q, f.layer, f.origin, f.type, f.range, f.deprecated, f.sort, f.dir, f.page, f.size, collection, user]); // eslint-disable-line react-hooks/exhaustive-deps
   const list = useApi(ready ? queryKey(query) : null, (signal) => api.itemsPage(query, signal));
   const itemId = param("item") || null;
   const [focus, setFocus] = useState(0);
@@ -64,7 +76,7 @@ export default function MemoriesPage() {
   const arrow = (col: string): string => (f.sort === col ? (f.dir === "desc" ? "↓" : "↑") : "");
   const clear = (): void => {
     setQText("");
-    set({ q: null, layer: null, origin: null, type: null, range: null, stale: null, dep: null });
+    set({ q: null, layer: null, origin: null, type: null, range: null, dep: null });
   };
 
   return (
@@ -102,12 +114,14 @@ export default function MemoriesPage() {
         <select className="select hide-md" aria-label="Date" value={f.range} onChange={(e) => set({ range: e.target.value || null })}>
           {DATE_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
         </select>
-        <label className="check"><input type="checkbox" checked={f.stale} onChange={(e) => set({ stale: e.target.checked ? "1" : null })} />Stale only</label>
         <label className="check"><input type="checkbox" checked={f.deprecated} onChange={(e) => set({ dep: e.target.checked ? "1" : null })} />Include deprecated</label>
+        <Link className="small" to={scoped("/hygiene", sp, param("collection") ? { collection: param("collection") } : {})}>
+          Possibly stale memories → open Hygiene
+        </Link>
       </div>
       {list.data?.capped && (
         <p className="small" role="status" style={{ color: "var(--warn)", marginBottom: 10 }}>
-          The server scanned its 5000-item limit, so results may be incomplete. Narrow the filters to be sure.
+          The server stopped at a scan limit, so results may be incomplete. Narrow the filters to be sure.
         </p>
       )}
       <div className="card flush">
@@ -155,7 +169,6 @@ export default function MemoriesPage() {
                       <div className="row" style={{ marginTop: 5, gap: 6 }}>
                         {x.type === "attempt" && <span className="tag danger">attempt</span>}
                         {x.checkpoint_name && <span className="tag" style={{ color: "var(--violet)" }}>◆ {x.checkpoint_name}</span>}
-                        {x.possibly_stale && <span className="tag warn">possibly stale</span>}
                         {x.is_deprecated && <span className="tag ghost">deprecated</span>}
                         <span className="faint mono" style={{ fontSize: 11 }}>{short(x.id)}</span>
                       </div>

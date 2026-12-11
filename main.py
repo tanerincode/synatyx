@@ -54,7 +54,7 @@ async def _connect_with_retry(
 async def _run_mcp_stdio() -> None:
     from src.config import settings
     from src.storage.postgres import PostgresStorage
-    from src.storage.qdrant import QdrantStorage
+    from src.storage.qdrant import QdrantStorage, log_index_build_mode
     from src.storage.redis import RedisStorage
     from src.transports.mcp.server import SynatyxMCPServer
 
@@ -63,6 +63,7 @@ async def _run_mcp_stdio() -> None:
         port=settings.qdrant.port,
         collection_name=settings.qdrant.collection_name,
     )
+    log_index_build_mode()
     await _connect_with_retry("Qdrant", qdrant.init_collection)
 
     redis = RedisStorage(url=settings.redis.url)
@@ -170,7 +171,7 @@ async def _index_watch_loop(settings) -> None:
     unchanged files cost one hash each."""
     from pathlib import Path
 
-    from src.core.index import INDEX_PAYLOAD_SCHEMA, IndexService, discover_projects
+    from src.core.index import IndexService, discover_projects
     from src.core.project import index_collection_for
     from src.storage.qdrant import QdrantStorage
 
@@ -186,8 +187,9 @@ async def _index_watch_loop(settings) -> None:
                             port=settings.qdrant.port,
                             collection_name=index_collection_for(slug),
                         )
+                        # a new __index collection gets INDEX_PAYLOAD_SCHEMA here; an existing
+                        # one gets nothing unless QDRANT_BUILD_INDEXES_ON_EXISTING is on
                         await storage.init_collection()
-                        await storage.ensure_payload_indexes(INDEX_PAYLOAD_SCHEMA)
                         svc = IndexService(storage, slug)
                         result = await svc.index(
                             str(path), user_id,

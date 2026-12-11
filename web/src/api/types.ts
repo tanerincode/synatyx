@@ -55,6 +55,13 @@ export interface CollectionStats {
   pinned: number;
   by_layer: ByLayer;
 }
+/** A collection whose counts could not be read (Qdrant error): no counts. */
+export interface FailedCollection {
+  collection: string;
+  slug: string;
+  is_user_global: boolean;
+  error: true;
+}
 export interface ServerInfo {
   version: string;
   commit: string;
@@ -68,11 +75,18 @@ export interface Overview {
     pinned: number;
     by_layer: ByLayer;
     collections: number;
+    /** Collections that could not be read; the totals exclude them. */
+    failed_collections?: number;
     open_tasks: number;
   };
+  /** The collections that were read (the client drops the `error: true` rows). */
   collections: CollectionStats[];
+  /** Names of the collections that could not be read; non-empty = partial totals. */
+  failed_collections?: string[];
   server: ServerInfo;
 }
+/** GET /overview as the server sends it: failed collections ride along as `error` rows. */
+export type RawOverview = Omit<Overview, "collections"> & { collections: (CollectionStats | FailedCollection)[] };
 
 // ── memories ────────────────────────────────────────────────────
 export interface MemoryItem {
@@ -108,7 +122,6 @@ export interface ItemsQuery {
   q?: string;
   origin?: string;
   type?: string;
-  stale?: boolean;
   include_deprecated?: boolean;
   from?: string;
   to?: string;
@@ -123,9 +136,11 @@ export interface ItemsPage {
   offset?: number;
   generated_at?: string;
   total: number;
-  /** true when the server hit its 5000-item scan cap */
+  /** true when a server cap was hit: the q scan (5000 payloads) or the missing-sort-field segment */
   capped?: boolean;
-  items: (MemoryItem & { possibly_stale?: boolean })[];
+  /** how q was matched: a case-insensitive substring scan, or the content text index (whole words) */
+  q_mode?: "substring" | "text-index";
+  items: MemoryItem[];
 }
 export interface RelatedRef {
   id: string;
@@ -156,8 +171,20 @@ export interface UserStats {
   active: number;
   deprecated: number;
   pinned: number;
-  by_layer: ByLayer;
+  /** Absent when the collection has more than 20 users (see by_layer_omitted). */
+  by_layer?: ByLayer;
+  /** Null until the server has a created_at index. */
   last_created_at: string | null;
+}
+
+/** GET /users without a collection: users across every non-empty memory collection. */
+export interface AllUsers {
+  count: number;
+  users: { user_id: string; total: number; collections: number; approximate?: boolean }[];
+  /** Collections whose counts came from a capped scroll. */
+  approximate_collections: string[];
+  /** Collections that could not be read; the list is partial and was not cached. */
+  failed_collections?: string[];
 }
 
 // ── graph ───────────────────────────────────────────────────────
@@ -197,6 +224,30 @@ export interface Task {
   created_at: string | null;
   updated_at?: string | null;
 }
+/** GET /tasks query: everything is filtered, sorted and paged on the server. */
+export interface TasksQuery {
+  /** One or more statuses; omit (or "all") for every status. */
+  status?: readonly TaskStatus[] | "all";
+  priority?: Priority;
+  /** An assignee, or "__unassigned__" for tasks with none. */
+  assignee?: string;
+  project?: string;
+  user?: string;
+  sort?: "-created_at" | "-updated_at";
+  offset?: number;
+  limit?: number;
+}
+export interface TasksResponse {
+  /** Rows on this page. */
+  count: number;
+  /** Rows matching the whole filter. */
+  total: number;
+  offset: number;
+  tasks: Task[];
+  /** Per status in the project/user/priority/assignee scope; the status filter is not applied. */
+  counts: { by_status: Partial<Record<TaskStatus, number>> };
+  assignees: string[];
+}
 /** PATCH /tasks/{id}; user is the task's owner (user_id from the list). */
 export interface TaskPatch {
   user: string;
@@ -230,6 +281,16 @@ export interface IndexInfo {
   by_language: Record<string, number>;
   last_indexed_at: string | null;
   users: string[];
+  /** The per-file scan hit its cap, so by_language/users may be incomplete. */
+  approximate?: boolean;
+}
+/** GET /indexes: failed collections ride along as `error` rows; the client splits them out. */
+export interface IndexesResponse {
+  indexes: IndexInfo[];
+  /** Index collections with no chunks; the server leaves them out of `indexes`. */
+  empty_count?: number;
+  /** Collections that could not be read; non-empty = partial list. */
+  failed_collections?: string[];
 }
 export interface IndexNode {
   id: string;

@@ -14,6 +14,7 @@ import type {
   IndexChunks,
   IndexGraph,
   IndexInfo,
+  IndexesResponse,
   ItemAction,
   ItemDetail,
   ItemsPage,
@@ -22,13 +23,18 @@ import type {
   Layer,
   MemoryItem,
   Overview,
+  RawOverview,
+  CollectionStats,
   Skill,
   SkillDetail,
   Task,
   TaskPatch,
   TaskStatus,
+  TasksQuery,
+  TasksResponse,
   Usage,
   UserStats,
+  AllUsers,
 } from "./types";
 
 export const MOCK_ALL = import.meta.env.VITE_MOCK_ALL === "1";
@@ -133,10 +139,10 @@ export const collectionFor = (project: string): string => `ctx_${project}`;
 export const projectOf = (collection: string): string => collection.replace(/^ctx_/, "");
 const itemsIn = (collection: string): MockItem[] =>
   mockStore().items.filter((x) => collectionFor(x.project ?? "") === collection);
-const toRow = (x: MockItem): MemoryItem & { possibly_stale: boolean } => ({
+const toRow = (x: MockItem): MemoryItem => ({
   id: x.id, content: x.content, truncated: x.truncated, memory_layer: x.memory_layer, importance: x.importance,
   is_pinned: x.is_pinned, is_deprecated: x.is_deprecated, origin: x.origin, type: x.type, checkpoint_name: x.checkpoint_name,
-  user_id: x.user_id, session_id: x.session_id, project: x.project, created_at: x.created_at, possibly_stale: x.possibly_stale,
+  user_id: x.user_id, session_id: x.session_id, project: x.project, created_at: x.created_at,
 });
 const byLayer = (xs: MockItem[]): Record<Layer, number> => {
   const b: Record<Layer, number> = { L1: 0, L2: 0, L3: 0, L4: 0 };
@@ -145,7 +151,7 @@ const byLayer = (xs: MockItem[]): Record<Layer, number> => {
 };
 
 // ── pure helpers (exported for tests) ───────────────────────────
-export function filterSortPage(rows: (MemoryItem & { possibly_stale?: boolean })[], q: ItemsQuery): ItemsPage {
+export function filterSortPage(rows: MemoryItem[], q: ItemsQuery): ItemsPage {
   const needle = q.q?.toLowerCase() ?? "";
   const xs = rows.filter(
     (x) =>
@@ -154,7 +160,6 @@ export function filterSortPage(rows: (MemoryItem & { possibly_stale?: boolean })
       (!q.user || x.user_id === q.user) &&
       (!q.origin || x.origin === q.origin) &&
       (!q.type || x.type === q.type) &&
-      (!q.stale || !!x.possibly_stale) &&
       (q.include_deprecated || !x.is_deprecated) &&
       (!q.from || (x.created_at ?? "") >= q.from) &&
       (!q.to || (x.created_at ?? "") <= q.to),
@@ -170,10 +175,41 @@ export function filterSortPage(rows: (MemoryItem & { possibly_stale?: boolean })
   return { total: xs.length, items: xs.slice(offset, offset + (q.limit ?? 25)) };
 }
 
+/** The server's GET /tasks, over the mock store (exported for tests). */
+export function queryTasks(all: Task[], q: TasksQuery): TasksResponse {
+  const scope = all.filter(
+    (t) =>
+      (!q.priority || t.priority === q.priority) &&
+      (!q.project || t.project === q.project) &&
+      (!q.user || t.user_id === q.user) &&
+      (!q.assignee || (q.assignee === "__unassigned__" ? !t.assignee : t.assignee === q.assignee)),
+  );
+  const statuses = q.status === undefined || q.status === "all" ? null : q.status;
+  const hits = scope.filter((t) => !statuses || statuses.includes(t.status));
+  const key = q.sort === "-updated_at" ? "updated_at" : "created_at";
+  hits.sort((a, b) => (b[key] ?? "").localeCompare(a[key] ?? "") || a.id.localeCompare(b.id));
+  const offset = Math.max(0, q.offset ?? 0);
+  const page = hits.slice(offset, offset + Math.min(Math.max(1, q.limit ?? 50), 200));
+  const by_status: Partial<Record<TaskStatus, number>> = {};
+  scope.forEach((t) => (by_status[t.status] = (by_status[t.status] ?? 0) + 1));
+  const scoped = all.filter((t) => (!q.project || t.project === q.project) && (!q.user || t.user_id === q.user));
+  return {
+    count: page.length, total: hits.length, offset, tasks: page, counts: { by_status },
+    assignees: [...new Set(scoped.map((t) => t.assignee).filter((a): a is string => !!a))].sort().slice(0, 200),
+  };
+}
+
 // ── endpoints ───────────────────────────────────────────────────
 export const api = {
   async overview(signal?: AbortSignal): Promise<Overview> {
-    if (!MOCK_ALL) return request<Overview>("/overview", { signal });
+    if (!MOCK_ALL) {
+      const raw = await request<RawOverview>("/overview", { signal });
+      return {
+        ...raw,
+        collections: raw.collections.filter((c): c is CollectionStats => !("error" in c)),
+        failed_collections: raw.failed_collections ?? [],
+      };
+    }
     const s = mockStore();
     const cols = [...s.projects, "users"].map((p) => {
       const xs = s.items.filter((x) => x.project === p);
@@ -187,9 +223,10 @@ export const api = {
     return delay({
       totals: {
         total: s.items.length, active: act.length, deprecated: s.items.length - act.length, pinned: act.filter((x) => x.is_pinned).length,
-        by_layer: byLayer(act), collections: cols.length, open_tasks: s.tasks.filter((t) => t.status === "pending").length,
+        by_layer: byLayer(act), collections: cols.length, failed_collections: 0, open_tasks: s.tasks.filter((t) => t.status === "pending").length,
       },
       collections: cols,
+      failed_collections: [],
       server: s.server,
     }, signal);
   },
@@ -210,7 +247,7 @@ export const api = {
       return request<ItemsPage>("/items", {
         query: {
           collection: q.collection, layer: q.layer, user: q.user, q: q.q, origin: q.origin, type: q.type,
-          stale: q.stale, include_deprecated: q.include_deprecated, from: q.from, to: q.to,
+          include_deprecated: q.include_deprecated, from: q.from, to: q.to,
           offset: q.offset, limit: q.limit, sort: q.sort ? `${q.dir === "asc" ? "" : "-"}${q.sort}` : undefined,
         },
         signal,
@@ -255,6 +292,22 @@ export const api = {
     return api.item(id, collection);
   },
 
+  /** Users across all memory collections in one request, most memories first. */
+  async allUsers(signal?: AbortSignal): Promise<AllUsers> {
+    if (!MOCK_ALL) return request("/users", { signal });
+    const totals = new Map<string, { total: number; cols: Set<string> }>();
+    mockStore().items.forEach((x) => {
+      const t = totals.get(x.user_id ?? "(unknown)") ?? { total: 0, cols: new Set<string>() };
+      t.total++;
+      t.cols.add(x.project ?? "");
+      totals.set(x.user_id ?? "(unknown)", t);
+    });
+    const users = [...totals.entries()]
+      .map(([user_id, t]) => ({ user_id, total: t.total, collections: t.cols.size }))
+      .sort((a, b) => b.total - a.total || a.user_id.localeCompare(b.user_id));
+    return delay({ count: users.length, users, approximate_collections: [], failed_collections: [] }, signal);
+  },
+
   async users(collection: string, signal?: AbortSignal): Promise<{ users: UserStats[] }> {
     if (!MOCK_ALL) return request("/users", { query: { collection }, signal });
     const groups = new Map<string, MockItem[]>();
@@ -282,9 +335,16 @@ export const api = {
     return res;
   },
 
-  async tasks(status?: TaskStatus | "all", signal?: AbortSignal): Promise<{ tasks: Task[] }> {
-    if (!MOCK_ALL) return request("/tasks", { query: { status: status ?? "all" }, signal });
-    return delay({ tasks: mockStore().tasks.filter((t) => !status || status === "all" || t.status === status) }, signal);
+  /** Filtered, sorted, paged tasks plus exact totals and per-status counts. */
+  async tasks(q: TasksQuery = {}, signal?: AbortSignal): Promise<TasksResponse> {
+    if (!MOCK_ALL) {
+      const status = q.status === undefined || q.status === "all" ? undefined : q.status.join(",");
+      return request("/tasks", {
+        query: { status, priority: q.priority, assignee: q.assignee, project: q.project, user: q.user, sort: q.sort, offset: q.offset, limit: q.limit },
+        signal,
+      });
+    }
+    return delay(queryTasks(mockStore().tasks, q), signal);
   },
 
   /** PATCH a task; `user` is the task's owner (user_id from the list). */
@@ -313,9 +373,16 @@ export const api = {
     return delay(x, signal);
   },
 
-  async indexes(signal?: AbortSignal): Promise<{ indexes: IndexInfo[] }> {
-    if (!MOCK_ALL) return request("/indexes", { signal });
-    return delay({ indexes: mockStore().indexes }, signal);
+  async indexes(signal?: AbortSignal): Promise<IndexesResponse> {
+    if (!MOCK_ALL) {
+      const raw = await request<{ indexes: (IndexInfo | { collection: string; error: true })[]; empty_count?: number; failed_collections?: string[] }>("/indexes", { signal });
+      return {
+        indexes: raw.indexes.filter((i): i is IndexInfo => !("error" in i)),
+        empty_count: raw.empty_count ?? 0,
+        failed_collections: raw.failed_collections ?? [],
+      };
+    }
+    return delay({ indexes: mockStore().indexes, empty_count: 0, failed_collections: [] }, signal);
   },
   async indexGraph(collection: string, signal?: AbortSignal): Promise<IndexGraph> {
     if (!MOCK_ALL) return request("/index_graph", { query: { collection }, signal });
@@ -337,10 +404,11 @@ export const api = {
     });
     return delay(g, signal);
   },
-  async indexChunks(collection: string, q = "", limit = 100, signal?: AbortSignal): Promise<IndexChunks> {
-    if (!MOCK_ALL) return request("/index_chunks", { query: { collection, q, limit }, signal });
-    const n = q.toLowerCase();
-    const xs = (mockStore().chunks[collection] ?? []).filter((c) => !n || c.path.toLowerCase().includes(n) || (c.symbol ?? "").toLowerCase().includes(n));
+  /** `path` is an exact file path (a file click); `q` a substring over path or symbol. */
+  async indexChunks(collection: string, o: { q?: string; path?: string } = {}, limit = 100, signal?: AbortSignal): Promise<IndexChunks> {
+    if (!MOCK_ALL) return request("/index_chunks", { query: { collection, q: o.q || undefined, path: o.path || undefined, limit }, signal });
+    const n = (o.q ?? "").toLowerCase();
+    const xs = (mockStore().chunks[collection] ?? []).filter((c) => (o.path ? c.path === o.path : !n || c.path.toLowerCase().includes(n) || (c.symbol ?? "").toLowerCase().includes(n)));
     return delay({ total: xs.length, chunks: xs.slice(0, limit) }, signal);
   },
 

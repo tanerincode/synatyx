@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,7 +9,7 @@ from starlette.responses import JSONResponse
 
 from src.config import settings
 from src.core.hygiene import DASHBOARD_WARN_DAYS, HygieneService
-from src.transports.mcp.dashboard.common import _is_memory_collection, _storages
+from src.transports.mcp.dashboard.common import _storages, _valid_collection
 
 _CONTENT_CHARS = 400
 
@@ -45,8 +46,7 @@ async def api_hygiene(request: Request) -> JSONResponse:
     qdrant, postgres = storages
 
     collection = request.query_params.get("collection", "")
-    valid = {n for n in await qdrant.get_all_collections() if _is_memory_collection(n)}
-    if collection not in valid:
+    if not await _valid_collection(request, collection, qdrant):
         return JSONResponse({"error": f"unknown collection {collection!r}"}, status_code=400)
     user_filter = request.query_params.get("user") or None
 
@@ -58,7 +58,7 @@ async def api_hygiene(request: Request) -> JSONResponse:
     hygiene = HygieneService(scoped, postgres, settings.gc)
     counts = hygiene.gc_counts(payloads, warn_days=DASHBOARD_WARN_DAYS)
     duplicates = await hygiene.duplicates(payloads)
-    stale = hygiene.stale_items(payloads)
+    stale = await asyncio.to_thread(hygiene.stale_items, payloads)
 
     return JSONResponse(
         {

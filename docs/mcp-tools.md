@@ -32,6 +32,8 @@ Assemble ONE prompt-ready context block for a specific task — query-driven, un
 
 ## Project Management
 
+Collections are created by writes only: `context_set_project`, the first point stored by `context_store` / `context_checkpoint` / `context_ingest` / `context_summarize`, and the first indexed chunk of `context_index` / `context_index_push`. Reads (`context_retrieve`, `context_list`, `context_brief`, `context_pack`, `context_index_status`, …) and Postgres-only tools (`context_task_*`, `context_skill_get/list`, `context_usage`) never create one: a read of a missing collection returns what an empty one returns. See [notes/no-create-on-read.md](notes/no-create-on-read.md) for the per-tool before/after.
+
 ### `context_set_project`
 
 Set the active project for the current user. All subsequent memory operations (store, retrieve, list, ingest, checkpoint) will be scoped to a dedicated Qdrant collection for this project (e.g. 'synatyx' → collection 'ctx_synatyx'). The selection is persisted in Redis and survives server restarts. If unsure of the project name, call context_get_project first — it will suggest the workspace folder name.
